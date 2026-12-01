@@ -139,6 +139,8 @@ module minimig_virtual_top #(
 	output wire [ 16-1:0] AUDIO_PAULA_L, // sigma-delta DAC output left
 	output wire [ 16-1:0] AUDIO_PAULA_R, // sigma-delta DAC output right
 	output wire           AUDIO_TICK,
+	output wire [15:0]    AUDIO_HDMI_L,
+	output wire [15:0]    AUDIO_HDMI_R,
 
 	// Keyboard / Mouse
 	input                 PS2_DAT_I,      // PS2 Keyboard Data
@@ -825,6 +827,8 @@ assign _ram_oe=1'b1;
 assign _ram_we=1'b1;
 assign keyboard_done=1'b0;
 assign keyboard_unavailable=1'b1;
+assign AUDIO_HDMI_L = 16'd0;
+assign AUDIO_HDMI_R = 16'd0;
 `else
 
 `ifdef MINIMIG_PAULA_AUDIO_FILTER
@@ -833,13 +837,64 @@ localparam usepaulaaudiofilter = 1'b1;
 localparam usepaulaaudiofilter = 1'b0;
 `endif
 
+`ifdef MINIMIG_TOCCATA_HDMI
+localparam usetoccata = 1'b1;
+`else
+localparam usetoccata = 1'b0;
+`endif
+
+wire [15:0] ldata_toc;
+wire [15:0] rdata_toc;
+
+// Sum the source-level PCM at unity gain and clamp it to the HDMI sample width.
+function [15:0] mix_pcm;
+	input signed [15:0] paula_sample;
+	input signed [15:0] toccata_sample;
+	reg signed [16:0] sum;
+	begin
+		sum = $signed({paula_sample[15], paula_sample}) +
+		      $signed({toccata_sample[15], toccata_sample});
+		if (sum > 17'sd32767)
+			mix_pcm = 16'h7fff;
+		else if (sum < -17'sd32768)
+			mix_pcm = 16'h8000;
+		else
+			mix_pcm = sum[15:0];
+	end
+endfunction
+
+generate
+	if (usetoccata) begin : gen_hdmi_mix
+		reg [15:0] left_pcm;
+		reg [15:0] right_pcm;
+
+		always @(posedge CLK_28) begin
+			if (!reset_out) begin
+				left_pcm <= 16'd0;
+				right_pcm <= 16'd0;
+			end else begin
+				left_pcm <= mix_pcm(AUDIO_PAULA_L, ldata_toc);
+				right_pcm <= mix_pcm(AUDIO_PAULA_R, rdata_toc);
+			end
+		end
+
+		assign AUDIO_HDMI_L = left_pcm;
+		assign AUDIO_HDMI_R = right_pcm;
+	end else begin : gen_hdmi_paula
+		assign AUDIO_HDMI_L = AUDIO_PAULA_L;
+		assign AUDIO_HDMI_R = AUDIO_PAULA_R;
+	end
+endgenerate
+
 // RTG is independent of Agnus; leave its timing shadow functionality disabled.
 minimig #(
 	.usevideofilter(havevideofilter),
 	.useaga(haveaga),
 	.usertg(1'b0),
 	.wide_hblank(0),
-	.usepaulaaudiofilter(usepaulaaudiofilter)
+	.usepaulaaudiofilter(usepaulaaudiofilter),
+	.usetoccata(usetoccata),
+	.toccata_clk_hz(usetoccata ? 28_571_429 : 28_359_380)
 ) minimig
 (
 	// JTAG
@@ -945,6 +1000,8 @@ minimig #(
 	.rdata_mix    (AUDIO_MIX_R      ),  // right DAC data
 	.ldata_paula  (AUDIO_PAULA_L    ),  // left DAC data
 	.rdata_paula  (AUDIO_PAULA_R    ),  // right DAC data
+	.ldata_toc    (ldata_toc        ),
+	.rdata_toc    (rdata_toc        ),
 
 	.aux_left_2   (aud_left         ),  // Auxiliary audio channels
 	.aux_right_2  (aud_right        ),  // Auxiliary audio channels

@@ -54,19 +54,19 @@
         <Source name="../../rtl/fifo/sync_fifo.v" type="Verilog" type_short="Verilog">
             <Options/>
         </Source>
-        <Source name="../../rtl/fpga-toccata/toccata_volume.sv" type="Verilog" type_short="Verilog" excluded="TRUE">
+        <Source name="../../rtl/fpga-toccata/toccata_volume.sv" type="Verilog" type_short="Verilog">
             <Options VerilogStandard="System Verilog"/>
         </Source>
-        <Source name="../../rtl/fpga-toccata/toccata_fifo.sv" type="Verilog" type_short="Verilog" excluded="TRUE">
+        <Source name="../../rtl/fpga-toccata/toccata_fifo.sv" type="Verilog" type_short="Verilog">
             <Options VerilogStandard="System Verilog"/>
         </Source>
-        <Source name="../../rtl/fpga-toccata/toccata_capture.sv" type="Verilog" type_short="Verilog" excluded="TRUE">
+        <Source name="../../rtl/fpga-toccata/toccata_capture.sv" type="Verilog" type_short="Verilog">
             <Options VerilogStandard="System Verilog"/>
         </Source>
-        <Source name="../../rtl/fpga-toccata/toccata_playback.sv" type="Verilog" type_short="Verilog" excluded="TRUE">
+        <Source name="../../rtl/fpga-toccata/toccata_playback.sv" type="Verilog" type_short="Verilog">
             <Options VerilogStandard="System Verilog"/>
         </Source>
-        <Source name="../../rtl/fpga-toccata/toccata.sv" type="Verilog" type_short="Verilog" excluded="TRUE">
+        <Source name="../../rtl/fpga-toccata/toccata.sv" type="Verilog" type_short="Verilog">
             <Options VerilogStandard="System Verilog"/>
         </Source>
         <Source name="../../rtl/host/832_bridge.vhd" type="VHDL" type_short="VHDL">

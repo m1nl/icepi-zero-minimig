@@ -311,8 +311,8 @@ begin
 --		SDRAM_CLK => sdram_clk,
 		SDRAM_CKE => sdram_cke,
 
-		AUDIO_PAULA_L => audio_l,
-		AUDIO_PAULA_R => audio_r,
+		AUDIO_HDMI_L => audio_l,
+		AUDIO_HDMI_R => audio_r,
 		AUDIO_TICK => audio_tick,
 
 		PS2_DAT_I => '1',

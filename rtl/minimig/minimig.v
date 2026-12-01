@@ -151,7 +151,9 @@ module minimig #(
 	parameter useaga = 1'b1,
 	parameter usertg = 1'b1,
 	parameter wide_hblank = 1'b0,
-	parameter usepaulaaudiofilter = 1'b0
+	parameter usepaulaaudiofilter = 1'b0,
+	parameter usetoccata = 1'b0,
+	parameter toccata_clk_hz = 28_359_380
 )
 (
 	// JTAG inputs
@@ -258,6 +260,8 @@ module minimig #(
 	output	[23:0]rdata_mix, 	//right DAC data
 	output	[15:0]ldata_paula,	//left DAC data (Paula only)
 	output	[15:0]rdata_paula, 	//right DAC data (Paula only)
+	output wire [15:0] ldata_toc,   // Toccata left audio
+	output wire [15:0] rdata_toc,   // Toccata right audio
 
 	input	[15:0]aux_left_1,	// Auxiliary audio channels
 	input	[15:0]aux_right_1,	// Auxiliary audio channels
@@ -398,9 +402,6 @@ wire		[3:0] audio_dmas;		//audio dma location pointer restart from Paula to Agnu
 wire		disk_dmal;				//disk dma data transfer request from Paula to Agnus
 wire		disk_dmas;				//disk dma special request from Paula to Agnus
 wire		index;					//disk index interrupt
-
-wire		[15:0] ldata_toc;  // Toccata left audio channel
-wire		[15:0] rdata_toc;  // Toccata right audio channel
 
 //local video signals
 wire		blank;					//blanking signal
@@ -1294,7 +1295,7 @@ wire [15:0] autoconfig_data_out;
 `ifdef MINIMIG_TOCCATA
 localparam MMTOC = 1'b1;
 `else
-localparam MMTOC = 1'b0;
+localparam MMTOC = usetoccata;
 `endif
 
 `ifdef MINIMIG_CONTROL_BOARD
@@ -1338,30 +1339,32 @@ assign board_configured = board_configured_i;
 //-------------------------------------------------------------------------------------
 assign rtc_data_out = (sel_rtc && cpu_rd) ? {12'h000, rtc[{cpu_address_out[5:2], 2'b00} +:4]} : 16'h0000;
 
-`ifdef MINIMIG_TOCCATA
-toccata #(
-	.CLK_FREQUENCY(28_359_380)
-) mytoccata (
-	.clk(clk),
-	.rst(reset),
-	.hsync(_hsync),
-	.data_in(cpu_data_out),
-	.data_out(toc_data_out),
-	.addr(cpu_address_out[15:1]),
-	.rd(cpu_rd),
-	.hwr(cpu_hwr),
-	.lwr(cpu_lwr),
-	.sel(sel_toccata),
-	.toc_int(int6_toc),
-	.out_left(ldata_toc),
-	.out_right(rdata_toc)
-);
-`else
-	assign int6_toc = 1'b0;
-	assign toc_data_out = 16'h0000;
-	assign ldata_toc = 0;
-	assign rdata_toc = 0;
-`endif
+generate
+	if (MMTOC) begin : gen_toccata
+		toccata #(
+			.CLK_FREQUENCY(toccata_clk_hz)
+		) mytoccata (
+			.clk(clk),
+			.rst(reset),
+			.hsync(_hsync),
+			.data_in(cpu_data_out),
+			.data_out(toc_data_out),
+			.addr(cpu_address_out[15:1]),
+			.rd(cpu_rd),
+			.hwr(cpu_hwr),
+			.lwr(cpu_lwr),
+			.sel(sel_toccata),
+			.toc_int(int6_toc),
+			.out_left(ldata_toc),
+			.out_right(rdata_toc)
+		);
+	end else begin : gen_no_toccata
+		assign int6_toc = 1'b0;
+		assign toc_data_out = 16'h0000;
+		assign ldata_toc = 16'd0;
+		assign rdata_toc = 16'd0;
+	end
+endgenerate
 
 wire [7:0] paula_vol;
 wire [7:0] toccata_vol;
