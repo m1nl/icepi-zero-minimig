@@ -27,9 +27,6 @@
         <Source name="../../rtl/audio/AudioMix.vhd" type="VHDL" type_short="VHDL">
             <Options/>
         </Source>
-        <Source name="../../rtl/audio/audiofilter.vhd" type="VHDL" type_short="VHDL">
-            <Options/>
-        </Source>
         <Source name="../../rtl/fifo/sync_fifo.v" type="Verilog" type_short="Verilog">
             <Options/>
         </Source>

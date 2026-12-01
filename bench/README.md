@@ -6,6 +6,7 @@ in temporary directories unless an existing Makefile specifies otherwise.
 
 | Directory | Contents |
 | --- | --- |
+| `audio/` | Standalone Paula LED-filter response, stereo isolation, clipping, bypass and reset |
 | [`input/`](input/README.md) | Firmware event timing, mouse counters, keyboard/OSD delivery and serial key transmission |
 | `rtg_hdmi/` | RTG pixels/repetition, DMA addresses/contention, MMIO, IRQ, FIFO reset, HDMI timing, serializer, clock switching, audio and OSD tests |
 | [`ide/`](ide/README.md) | IDE/FIFO packet phases, abort/reset recovery and ATA read/write tests |
@@ -60,6 +61,14 @@ test source lives under `amiga_sw/rtg/tests/`; the old entry point in
 `bench/rtg_hdmi/test_driver_fallback.py` delegates there. Icarus Verilog and Python 3 are required. Full-frame and SDRAM tests use
 Verilator by default because Icarus is much slower for these tests; use
 `--sim iverilog` to override it.
+
+Run the standalone Paula audio filter test with Icarus Verilog.
+
+```sh
+iverilog -g2005 -s paula_audio_filter_tb -o /tmp/minimig-paula-filter-test \
+    bench/audio/paula_audio_filter_tb.v rtl/audio/paula_audio_filter.v
+vvp /tmp/minimig-paula-filter-test
+```
 
 For the actual ECP5 serializer model, point to your installed Diamond models:
 

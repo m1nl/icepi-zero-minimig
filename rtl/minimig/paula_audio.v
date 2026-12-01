@@ -106,7 +106,7 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 
-module paula_audio
+module paula_audio #(parameter usepaulaaudiofilter = 1'b0)
 (
   input  wire           clk,            // 28MHz clock
   input  wire           clk7_en,        // 7MHz clock enable
@@ -271,25 +271,22 @@ paula_audio_mixer mix (
 );
 
 
-wire [15:0] ldata_postfilter;
-wire [15:0] rdata_postfilter;
-
-// TODO - allow this to be configured from top design
-// assign ldata=ldata_postfilter;
-// assign rdata=rdata_postfilter;
-
-assign ldata={ldata_prefilter,1'b0};
-assign rdata={rdata_prefilter,1'b0};
-
-audiofilter myaudiofilter
-(
-	.clk(clk),
-	.filter_ena(filter),
-	.audio_in_left({ldata_prefilter,1'b0}),
-	.audio_in_right({rdata_prefilter,1'b0}),
-	.audio_out_left(ldata_postfilter),
-	.audio_out_right(rdata_postfilter)
-);
+generate
+  if (usepaulaaudiofilter) begin : gen_led_filter
+    paula_audio_filter led_filter (
+      .clk       (clk),
+      .reset     (rst),
+      .enable    (filter),
+      .left_in   (ldata_prefilter),
+      .right_in  (rdata_prefilter),
+      .left_out  (ldata),
+      .right_out (rdata)
+    );
+  end else begin : gen_audio_bypass
+    assign ldata = {ldata_prefilter, 1'b0};
+    assign rdata = {rdata_prefilter, 1'b0};
+  end
+endgenerate
 
 endmodule
 

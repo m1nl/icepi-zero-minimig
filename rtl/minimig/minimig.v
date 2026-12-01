@@ -146,7 +146,13 @@
 // SB:
 // 2012-03-23 - fixed sprite enable signal (coppermaster demo)
 
-module minimig #(parameter usevideofilter=1'b1, parameter useaga=1'b1, parameter usertg=1'b1, parameter wide_hblank=1'b0)
+module minimig #(
+	parameter usevideofilter = 1'b1,
+	parameter useaga = 1'b1,
+	parameter usertg = 1'b1,
+	parameter wide_hblank = 1'b0,
+	parameter usepaulaaudiofilter = 1'b0
+)
 (
 	// JTAG inputs
 	output sys_tdo,
@@ -632,7 +638,7 @@ assign txd = txd_i | ser_midi;
 assign midi_tx = txd_i | ~ser_midi;
 
 //instantiate paula
-paula PAULA1
+paula #(.usepaulaaudiofilter(usepaulaaudiofilter)) PAULA1
 (
 	.clk(clk),
 	.clk7_en (clk7_en),

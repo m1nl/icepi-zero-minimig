@@ -827,8 +827,20 @@ assign keyboard_done=1'b0;
 assign keyboard_unavailable=1'b1;
 `else
 
+`ifdef MINIMIG_PAULA_AUDIO_FILTER
+localparam usepaulaaudiofilter = 1'b1;
+`else
+localparam usepaulaaudiofilter = 1'b0;
+`endif
+
 // RTG is independent of Agnus; leave its timing shadow functionality disabled.
-minimig #(.usevideofilter(havevideofilter),.useaga(haveaga),.usertg(1'b0),.wide_hblank(0)) minimig
+minimig #(
+	.usevideofilter(havevideofilter),
+	.useaga(haveaga),
+	.usertg(1'b0),
+	.wide_hblank(0),
+	.usepaulaaudiofilter(usepaulaaudiofilter)
+) minimig
 (
 	// JTAG
 	.sys_tdo(sys_tdo),

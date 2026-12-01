@@ -3,6 +3,7 @@
 `define MINIMIG_VIRTUAL
 `define MINIMIG_STATIC_HDMI_TIMING
 `define MINIMIG_USB
+`define MINIMIG_PAULA_AUDIO_FILTER
 
 // Four posted CPU writes with byte merging and same-row extended drains.
 `define MINIMIG_SDRAM_WRITE_QUEUE
