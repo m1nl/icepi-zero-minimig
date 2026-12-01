@@ -60,6 +60,7 @@ localparam bit [3:0] SAMPLING_FREQUENCY = AUDIO_RATE == 32000 ? 4'b0011
     : AUDIO_RATE == 96000 ? 4'b1010
     : AUDIO_RATE == 192000 ? 4'b1110
     : 4'bXXXX;
+
 localparam int AUDIO_BIT_WIDTH_COMPARATOR = AUDIO_BIT_WIDTH < 20 ? 20 : AUDIO_BIT_WIDTH == 20 ? 25 : AUDIO_BIT_WIDTH < 24 ? 24 : AUDIO_BIT_WIDTH == 24 ? 29 : -1;
 localparam bit [2:0] WORD_LENGTH = 3'(AUDIO_BIT_WIDTH_COMPARATOR - AUDIO_BIT_WIDTH);
 localparam bit WORD_LENGTH_LIMIT = AUDIO_BIT_WIDTH <= 20 ? 1'b0 : 1'b1;
@@ -93,7 +94,6 @@ begin
 end
 
 logic [23:0] audio_sample_word_packet [3:0] [1:0];
-logic [3:0] audio_sample_word_present_packet;
 
 logic [7:0] frame_counter = 8'd0;
 int k;
@@ -111,7 +111,7 @@ begin
     end
 end
 
-audio_sample_packet #(.SAMPLING_FREQUENCY(SAMPLING_FREQUENCY), .WORD_LENGTH({{WORD_LENGTH[0], WORD_LENGTH[1], WORD_LENGTH[2]}, WORD_LENGTH_LIMIT})) audio_sample_packet (.frame_counter(frame_counter), .valid_bit_0(2'b00), .valid_bit_1(2'b00), .valid_bit_2(2'b00), .valid_bit_3(2'b00), .user_data_bit_0(2'b00), .user_data_bit_1(2'b00), .user_data_bit_2(2'b00), .user_data_bit_3(2'b00), .audio_sample_word_0_0(audio_sample_word_packet[0][0]), .audio_sample_word_1_0(audio_sample_word_packet[1][0]), .audio_sample_word_2_0(audio_sample_word_packet[2][0]), .audio_sample_word_3_0(audio_sample_word_packet[3][0]), .audio_sample_word_0_1(audio_sample_word_packet[0][1]), .audio_sample_word_1_1(audio_sample_word_packet[1][1]), .audio_sample_word_2_1(audio_sample_word_packet[2][1]), .audio_sample_word_3_1(audio_sample_word_packet[3][1]), .audio_sample_word_present(audio_sample_word_present_packet), .header(headers[2]), .sub_0(subs[2][0]), .sub_1(subs[2][1]), .sub_2(subs[2][2]), .sub_3(subs[2][3]));
+audio_sample_packet #(.SAMPLING_FREQUENCY(SAMPLING_FREQUENCY), .WORD_LENGTH({{WORD_LENGTH[0], WORD_LENGTH[1], WORD_LENGTH[2]}, WORD_LENGTH_LIMIT})) audio_sample_packet (.frame_counter(frame_counter), .valid_bit_0(2'b00), .valid_bit_1(2'b00), .valid_bit_2(2'b00), .valid_bit_3(2'b00), .user_data_bit_0(2'b00), .user_data_bit_1(2'b00), .user_data_bit_2(2'b00), .user_data_bit_3(2'b00), .audio_sample_word_0_0(audio_sample_word_packet[0][0]), .audio_sample_word_1_0(audio_sample_word_packet[1][0]), .audio_sample_word_2_0(audio_sample_word_packet[2][0]), .audio_sample_word_3_0(audio_sample_word_packet[3][0]), .audio_sample_word_0_1(audio_sample_word_packet[0][1]), .audio_sample_word_1_1(audio_sample_word_packet[1][1]), .audio_sample_word_2_1(audio_sample_word_packet[2][1]), .audio_sample_word_3_1(audio_sample_word_packet[3][1]), .header(headers[2]), .sub_0(subs[2][0]), .sub_1(subs[2][1]), .sub_2(subs[2][2]), .sub_3(subs[2][3]));
 
 auxiliary_video_information_info_frame #(
     .IT_CONTENT(IT_CONTENT)
@@ -158,7 +158,6 @@ begin
             audio_sample_word_packet[2][1] <= audio_sample_word_buffer[!sample_buffer_current][2][1];
             audio_sample_word_packet[3][1] <= audio_sample_word_buffer[!sample_buffer_current][3][1];
 
-            audio_sample_word_present_packet <= 4'b1111;
             sample_buffer_used <= 1'b1;
         end
         else if (!audio_info_frame_sent)

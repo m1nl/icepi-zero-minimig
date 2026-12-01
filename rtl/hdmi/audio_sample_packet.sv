@@ -68,7 +68,6 @@ module audio_sample_packet
     input logic [23:0] audio_sample_word_1_1,
     input logic [23:0] audio_sample_word_2_1,
     input logic [23:0] audio_sample_word_3_1,
-    input logic [3:0] audio_sample_word_present,
     output logic [23:0] header,
     output logic [55:0] sub_0,
     output logic [55:0] sub_1,
@@ -136,17 +135,14 @@ generate
             else
                 aligned_frame_counter[i] = 8'(frame_counter + i);
         end
-        assign header[23 - (3-i)] = aligned_frame_counter[i] == 8'd0 && audio_sample_word_present[i];
-        assign header[11 - (3-i)] = audio_sample_word_present[i];
+        assign header[23 - (3-i)] = aligned_frame_counter[i] == 8'd0;
+        assign header[11 - (3-i)] = 1'b1;
         assign parity_bit[i][0] = ^{channel_status_left[aligned_frame_counter[i]], user_data_bit[i][0], valid_bit[i][0], audio_sample_word[i][0]};
         assign parity_bit[i][1] = ^{channel_status_right[aligned_frame_counter[i]], user_data_bit[i][1], valid_bit[i][1], audio_sample_word[i][1]};
         // See HDMI 1.4a Table 5-13: Audio Sample Subpacket.
         always_comb
         begin
-            if (audio_sample_word_present[i])
-                sub[i] = {{parity_bit[i][1], channel_status_right[aligned_frame_counter[i]], user_data_bit[i][1], valid_bit[i][1], parity_bit[i][0], channel_status_left[aligned_frame_counter[i]], user_data_bit[i][0], valid_bit[i][0]}, audio_sample_word[i][1], audio_sample_word[i][0]};
-            else
-                sub[i] = 56'dX;
+            sub[i] = {{parity_bit[i][1], channel_status_right[aligned_frame_counter[i]], user_data_bit[i][1], valid_bit[i][1], parity_bit[i][0], channel_status_left[aligned_frame_counter[i]], user_data_bit[i][0], valid_bit[i][0]}, audio_sample_word[i][1], audio_sample_word[i][0]};
         end
     end
 endgenerate
