@@ -322,6 +322,27 @@ assign vsstop  = varvsyen && varbeamen ? (displaydual ? vsstop_sh : vsstop_reg) 
 assign vbstrt  = varvben  && varbeamen ? (displaydual ? vbstrt_sh : vbstrt_reg)  : (track_vsync && lace) ? vtotal : VBSTRT_VAL;
 assign vbstop  = varvben  && varbeamen ? (displaydual ? vbstop_sh : vbstop_reg)  : displaypal ? VBSTOP_PAL_VAL : VBSTOP_NTSC_VAL;
 
+// Compare before selecting programmable/default timing. Keep the shared
+// normal/shadow operand mux so programmable comparators are not duplicated.
+wire hsync_prog = varhsyen && varbeamen;
+wire vsync_prog = varvsyen && varbeamen;
+wire vblank_prog = varvben && varbeamen;
+localparam [8:0] HTOTAL_FIXED = HTOTAL_VAL << 1;
+wire hpos_eq_htotal = varbeamen ? (hpos == {(displaydual ? htotal_sh[8:1] : htotal_reg[8:1]),1'b0}) : (hpos == HTOTAL_FIXED);
+wire hpos_eq_hsstrt = hsync_prog ? (hpos == (displaydual ? hsstrt_sh : hsstrt_reg)) : (hpos == HSSTRT_VAL[8:0]);
+wire hpos_eq_hsstop = hsync_prog ? (hpos == (displaydual ? hsstop_sh : hsstop_reg)) : (hpos == HSSTOP_VAL[8:0]);
+wire hpos_eq_hcenter = hsync_prog ? (hpos == (displaydual ? hcenter_sh : hcenter_reg)) : (hpos == HCENTER_VAL[8:0]);
+wire hpos_eq_hbstrt = varbeamen ? (hpos == (displaydual ? hbstrt_sh : hbstrt_reg)) : (hpos == HBSTRT_VAL[8:0]);
+wire hpos_eq_hbstop = varbeamen ? (hpos == (displaydual ? hbstop_sh : hbstop_reg)) : (hpos == HBSTOP_VAL[8:0]);
+wire vpos_eq_vsstrt = vsync_prog ? (vpos == (displaydual ? vsstrt_sh : vsstrt_reg)) : (vpos == VSSTRT_VAL[10:0]);
+// Preserve the original widened +1: 2047+1 must not wrap to zero.
+wire vpos_eq_vsstrt1 = vsync_prog ? (vpos == (displaydual ? vsstrt_sh : vsstrt_reg) + 1) : (vpos == VSSTRT_VAL[10:0] + 1);
+wire vpos_eq_vsstop = vsync_prog ? (vpos == (displaydual ? vsstop_sh : vsstop_reg)) : (vpos == VSSTOP_VAL[10:0]);
+wire vpos_eq_vtotal = varbeamen ? (vpos == (displaydual ? vtotal_sh : vtotal_reg)) : displaypal ? (vpos == VTOTAL_PAL_VAL[10:0]) : (vpos == VTOTAL_NTSC_VAL[10:0]);
+wire vpos_eq_vbstrt = vblank_prog ? (vpos == (displaydual ? vbstrt_sh : vbstrt_reg)) : (track_vsync && lace) ? vpos_equ_vtotal : (vpos == VBSTRT_VAL[10:0]);
+wire vpos_eq_vbstop = vblank_prog ? (vpos == (displaydual ? vbstop_sh : vbstop_reg)) : displaypal ? (vpos == VBSTOP_PAL_VAL[10:0]) : (vpos == VBSTOP_NTSC_VAL[10:0]);
+wire vpos_eq_vbstop1 = vblank_prog ? (vpos == (displaydual ? vbstop_sh : vbstop_reg) + 1) : displaypal ? (vpos == VBSTOP_PAL_VAL[10:0] + 1) : (vpos == VBSTOP_NTSC_VAL[10:0] + 1);
+
 assign htotal_out    = htotal;
 assign harddis_out   = harddis || varbeamen || varvben;
 assign varbeamen_out = varbeamen;
@@ -335,7 +356,7 @@ assign varbeamen_out = varbeamen;
 //generate start of line signal
 always @(posedge clk)
   if (clk7_en) begin
-  	if (hpos[8:0]=={htotal[8:1],1'b0})
+	if (hpos_eq_htotal)
   		end_of_line <= 1'b1;
   	else
   		end_of_line <= 1'b0;
@@ -413,7 +434,7 @@ always @(posedge clk)
  assign long_frame = displaydual ? 1'b0 : long_frame_r;  // Don't want long frames in RTG mode
 
 //maximum position of vertical beam position
-assign vpos_equ_vtotal = vpos==vtotal ? 1'b1 : 1'b0;
+assign vpos_equ_vtotal = vpos_eq_vtotal;
 
 //extra line in interlaced mode
 always @(posedge clk)
@@ -449,18 +470,18 @@ always @(posedge clk)
 //horizontal sync
 always @(posedge clk)
   if (clk7_en) begin
-  	if (hpos==hsstrt)//start of sync pulse (front porch = 1.69us)
+	if (hpos_eq_hsstrt)//start of sync pulse (front porch = 1.69us)
   		_hsync <= 1'b0;
-  	else if (hpos==hsstop)//end of sync pulse (sync pulse = 4.65us)
+	else if (hpos_eq_hsstop)//end of sync pulse (sync pulse = 4.65us)
   		_hsync <= 1'b1;
   end
 
 //vertical sync and vertical blanking
 always @(posedge clk)
   if (clk7_en) begin
-  	if ((vpos==vsstrt+1 && hpos==hsstrt && long_frame) || (vpos==vsstrt && hpos==hcenter && !long_frame))
+	if ((vpos_eq_vsstrt1 && hpos_eq_hsstrt && long_frame) || (vpos_eq_vsstrt && hpos_eq_hcenter && !long_frame))
   		_vsync <= 1'b0;
-  	else if ((vpos==vsstop && hpos==hcenter && long_frame) || (vpos==vsstop && hpos==hsstrt && !long_frame))
+	else if ((vpos_eq_vsstop && hpos_eq_hcenter && long_frame) || (vpos_eq_vsstop && hpos_eq_hsstrt && !long_frame))
   		_vsync <= 1'b1;
   end
 
@@ -470,7 +491,7 @@ always @(posedge clk)//sync
   if (clk7_en) begin
   	if (hpos==hsstrt-(hsstop-hsstrt))//start of sync pulse (front porch = 1.69us)
   		vser <= 1'b1;
-  	else if (hpos==hsstrt)//end of sync pulse	(sync pulse = 4.65us)
+	else if (hpos_eq_hsstrt)//end of sync pulse	(sync pulse = 4.65us)
   		vser <= 1'b0;
   end
 
@@ -489,9 +510,9 @@ reg vbl_reg;
 always @ (posedge clk) begin
   if (reset)
     vbl_reg <= #1 1'b0;
-  else if (vpos == vbstrt)
+  else if (vpos_eq_vbstrt)
     vbl_reg <= #1 1'b1;
-  else if (vpos == vbstop+1)
+  else if (vpos_eq_vbstop1)
     vbl_reg <= #1 1'b0;
 end
 
@@ -499,7 +520,7 @@ end
 assign vbl = vbl_reg; // TODO
 
 //vertical blanking end (last line)
-assign vblend = vpos==vbstop ? 1'b1 : 1'b0;
+assign vblend = vpos_eq_vbstop;
 
 // line compare:
 assign rtg_linecompare = vpos==bplhstrt_reg ? 1'b1 : 1'b0;
@@ -515,11 +536,11 @@ begin
 	if (clk7_en) begin
 		blank<=displaydual | hblank_delay[11]; // Blank while RTG is enabled
 		hblank_delay<={hblank_delay[10:0],hblank_tmp};
-		if (hpos==hbstrt) begin
+		if (hpos_eq_hbstrt) begin
 			hblank_tmp<=1'b1;
 			hblank_out<=1'b1;
 		end
-		else if (hpos==hbstop) begin
+		else if (hpos_eq_hbstop) begin
 			hblank_out<=1'b0;
 			hblank_tmp<=vbl;
 		end

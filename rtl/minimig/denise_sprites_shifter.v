@@ -157,26 +157,30 @@ end
 
 //--------------------------------------------------------------------------------------
 
-// sprite shift register
+// Keep each loaded word static and select its next bit with shiftidx.
+// After 16 shifts without reload, a physical shift register contains zeros.
+reg drained;
 always @(posedge clk)
   if ((clk7_en && load) || reload) begin
     // (re)load current sprite data
     shifta[15:0] <= ram_doutb[15: 0];
     shiftb[15:0] <= ram_doutb[31:16];
     shiftidx     <= 4'd0;
+    drained      <= 1'b0;
   end
   else if (shift) begin
-    // shift out already loaded data
-    shifta[15:0] <= {shifta[14:0],1'b0};
-    shiftb[15:0] <= {shiftb[14:0],1'b0};
     shiftidx     <= shiftidx + 4'd1;
+    if (idx_last) drained <= 1'b1;
   end
+
+wire bita = shifta[~shiftidx] & ~drained;
+wire bitb = shiftb[~shiftidx] & ~drained;
 
 // assign serialized output data
 // AMR - register the output data to delay it by one clk7, compensating for removing load_del
 reg [7:0] sprdata_r;
 always @(posedge clk)
-  sprdata_r <= {shiftb[15],shifta[15],sprdata_r[7:2]}; // Ugly - are we masking a copper timing problem here?
+  sprdata_r <= {bitb,bita,sprdata_r[7:2]}; // Ugly - are we masking a copper timing problem here?
 
 assign sprdata[1:0] = sprdata_r[1:0]; // {shiftb[63],shifta[63]};
 

@@ -6,6 +6,7 @@ in temporary directories unless an existing Makefile specifies otherwise.
 
 | Directory | Contents |
 | --- | --- |
+| [`chipset_optimisations/`](chipset_optimisations/README.md) | Focused beam-counter proof and old/new blitter, sprite and mouse comparisons |
 | `audio/` | Standalone Paula LED-filter response, stereo isolation, clipping, bypass and reset |
 | [`input/`](input/README.md) | Firmware event timing, mouse counters, keyboard/OSD delivery and serial key transmission |
 | `rtg_hdmi/` | RTG pixels/repetition, DMA addresses/contention, MMIO, IRQ, FIFO reset, HDMI timing, serializer, clock switching, audio and OSD tests |
