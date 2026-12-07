@@ -413,6 +413,22 @@ assign fetch_addr = {fetch_raw[25:24], fetch_raw[23] ^ (fetch_raw[22] | fetch_ra
 
 wire keep_fill = !fifo_reset && state != OFF && state != DRAIN && ena_sys && !vreset_sys;
 
+// Frame prefill thresholds are multiples of eight FIFO words.
+reg [6:0] prefill_used_top, prefill_used_bottom;
+
+always @(posedge clk_sys or negedge resetn_sys) begin
+  if (!resetn_sys) begin
+    prefill_used_top <= 0;
+    prefill_used_bottom <= 0;
+  end else if (!keep_fill || !cpu_resetn || vblank) begin
+    prefill_used_top <= 0;
+    prefill_used_bottom <= 0;
+  end else begin
+    prefill_used_top <= used_top[9:3];
+    prefill_used_bottom <= used_bottom[9:3];
+  end
+end
+
 always @(posedge clk_sys or negedge resetn_sys) begin
   if (!resetn_sys) begin
     state <= OFF;
@@ -488,8 +504,10 @@ always @(posedge clk_sys or negedge resetn_sys) begin
       if (fetch_ack || fetch_fill) quiet <= 0;
       else if (quiet != 32) quiet <= quiet + 1'b1;
 
-      if (!frame_ready && (state == RUN_TOP || state == DRAIN_TOP || state == RUN_BOTTOM) &&
-        used_top >= prefill_words && (!has_bottom || used_bottom >= prefill_words))
+      if (!frame_ready &&
+          (state == RUN_TOP || state == DRAIN_TOP || state == RUN_BOTTOM) &&
+          prefill_used_top >= prefill_words[8:3] &&
+          (!has_bottom || prefill_used_bottom >= prefill_words[8:3]))
         frame_ready <= 1;
 
       case (state)
