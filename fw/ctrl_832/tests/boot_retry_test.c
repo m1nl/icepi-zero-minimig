@@ -40,6 +40,7 @@ configTYPE config;
 int ErrorMask, ErrorFatal;
 
 void setstack(void) {}
+void CaptureCoreVersion(void) {}
 void ClearError(int category) {
     assert(category == ERROR_ALL || category == ERROR_FILESYSTEM);
     if (category == ERROR_ALL) ErrorMask = ErrorFatal = 0;

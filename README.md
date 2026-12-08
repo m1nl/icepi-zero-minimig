@@ -175,12 +175,11 @@ $ openFPGALoader -b icepi-zero --write-flash fpga/icepi-zero/Minimig_IcePi-Zero/
 * download / install [Lattice Diamond](https://www.latticesemi.com/en/Products/DesignSoftwareAndIP/FPGAandLDS/LatticeDiamond)
 * compile firmware and prepare boot ROM
 ```
-$ git submodule update --init
-$ cd fw
-$ make
+git submodule update --init --recursive
+make -C fw
 ```
 * copy `832OSDU0.bin` file to root directory of your SD card
-* build the core using Lattice Diamond GUI (project file in fpga/icepi-zero/ or fpga/fleaohm/)
+* build the core using a board script or the corresponding Lattice Diamond GUI project
 * for IcePi Zero flash bitstream to flash memory using openFPGALoader
 ```
 $ openFPGALoader -b icepi-zero --write-flash fpga/icepi-zero/Minimig_IcePi-Zero/minimig_icepi-zero_Minimig_IcePi-Zero.bit
@@ -194,6 +193,21 @@ diamond/3.14/bin/lin64/ddtcmd -oft -fullvme -if fpga/fleaohm/Minimig_FleaOhm/Min
 * place some ADF (floppy disk images) of your favourite games / demos / programs on your SD card
 * optionally place minimig.bal, minimig.art & minimig.cop files on the root of your SD card for a nice bootup animation
 * enjoy minimig! :)
+
+#### CORE and FW build versions
+
+The startup screen, serial log, and OSD About screen show **CORE** from the FPGA bitstream and **FW** from the SD-card controller binary. Each displays its own local build date in `YYYY-MM-DD` format.
+
+```sh
+./fpga/icepi-zero/build.sh --version release-1
+./fpga/icepi-zero-xl/build.sh --version release-1
+./fpga/fleaohm/build.sh --version release-1
+make -C fw/ctrl_832 FW_VERSION=release-2
+```
+
+Omit the name to use a tag pointing at the built commit, or the first 12 characters of its Git commit ID. If several tags point at that commit, the build uses the first in bytewise alphabetical order. Automatic names gain `-dirty` for staged or unstaged tracked changes, including in submodules. Untracked files are ignored. Explicit names are used verbatim and accept up to 42 characters from ASCII letters, digits, `.`, `_`, `-`, `+`, and `/`.
+
+The boot ROM build uses GNU Make 4.3 or later and Python 3. The board scripts use `flock` to serialize access to the shared ROM and regenerate it before launching Diamond. For a GUI build, first run `make -C fw/ctrl_boot_832`, or add `CORE_VERSION=release-1` to that command. Finish ROM generation before launching Diamond and avoid regenerating it during a GUI build. The ROM reserves `0x1FC0–0x1FFF` for CORE metadata, and the build checks that the boot image and stack fit below it. New firmware running on older bitstreams displays `CORE unavailable`.
 
 ### Wiring diagram for IcePi Zero
 

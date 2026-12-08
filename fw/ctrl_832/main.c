@@ -239,6 +239,7 @@ void setstack();
 
 int main(void) {
 	setstack();
+	CaptureCoreVersion();
 	int c=0;
 
 	int rtc=PLATFORM & (1<<PLATFORM_SPIRTC);

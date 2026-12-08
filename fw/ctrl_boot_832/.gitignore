@@ -1,2 +1,4 @@
 OSDBoot_832_ROM.vhd
 OSDBoot_832_ROM_word.vhd
+OSDBoot_832_ROM*.vhd.tmp
+.diamond-build.lock

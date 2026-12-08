@@ -1,0 +1,11 @@
+#ifndef MINIMIG_BUILD_VERSION_H
+#define MINIMIG_BUILD_VERSION_H
+
+/* The last 64 bytes of the 832 bridge's 8 KiB boot RAM. */
+#define CORE_VERSION_ADDRESS 0x1FC0
+#define CORE_VERSION_MAGIC "MMV1"
+#define CORE_VERSION_NAME_SIZE 49
+#define CORE_VERSION_DATE_SIZE 11
+#define BUILD_VERSION_MAX_NAME 42
+
+#endif

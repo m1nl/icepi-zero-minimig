@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <stdio.h>
 #include <string.h>
 #include "version.h"
+#include "../build_version.h"
 #include "errors.h"
 #include "hardware.h"
 #include "fat.h"
@@ -204,20 +205,69 @@ unsigned char GetFPGAStatus(void)
 }
 
 
-void fpga_init() {
-	unsigned long time = GetTimer(0);
-	int ver_beta,ver_major,ver_minor,ver_minion;
-	char rtl_ver[128];
-	int rstval;
+#if FW_STACK_TOP > CORE_VERSION_ADDRESS || FW_LOAD_ADDRESS < 0x2000
+#error "Firmware stack or image overlaps CORE version metadata"
+#endif
 
-	EnableOsd();
-	SPI(OSD_CMD_VERSION);
-	ver_beta   = SPI(0xff);
-	ver_major  = SPI(0xff);
-	ver_minor  = SPI(0xff);
-	ver_minion = SPI(0xff);
-	DisableOsd();
-	SPIN; SPIN; SPIN; SPIN;
+#if defined(AUX_SPI_BUFFER_ADDRESS) && AUX_SPI_BUFFER_ADDRESS + AUX_SPI_BUFFER_SIZE > CORE_VERSION_ADDRESS
+#error "AUX SPI buffer overlaps CORE version metadata"
+#endif
+
+#ifdef FATBUFFER_ADDRESS
+typedef char FatBufferFitsBelowCoreVersion[
+	(FATBUFFER_ADDRESS + sizeof(FATBUFFER) <= CORE_VERSION_ADDRESS) ? 1 : -1];
+#endif
+
+struct BuildVersion core_build_version;
+const struct BuildVersion firmware_build_version = {
+	MM_FIRMWARE_VERSION, MM_FIRMWARE_DATE
+};
+
+void CaptureCoreVersion(void)
+{
+	const volatile unsigned char *metadata =
+		(const volatile unsigned char *)CORE_VERSION_ADDRESS;
+	static char name[CORE_VERSION_NAME_SIZE];
+	static char date[CORE_VERSION_DATE_SIZE];
+	unsigned int i;
+
+	for (i = 0; i < sizeof(CORE_VERSION_MAGIC) - 1; ++i)
+		if (*metadata++ != CORE_VERSION_MAGIC[i])
+			return;
+
+	for (i = 0; i < sizeof(name); ++i)
+		name[i] = *metadata++;
+	for (i = 0; i < sizeof(date); ++i)
+		date[i] = *metadata++;
+
+	if (!name[0] || name[sizeof(name) - 1] || date[sizeof(date) - 1])
+		return;
+
+	for (i = 0; name[i]; ++i) {
+		unsigned char c = name[i];
+		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+		      (c >= '0' && c <= '9') || strchr("._-+/", c)))
+			return;
+	}
+
+	for (i = 0; i < sizeof(date) - 1; ++i) {
+		if (i == 4 || i == 7) {
+			if (date[i] != '-')
+				return;
+		} else if (date[i] < '0' || date[i] > '9') {
+			return;
+		}
+	}
+	if (strncmp(date + 5, "01", 2) < 0 || strncmp(date + 5, "12", 2) > 0 ||
+	    strncmp(date + 8, "01", 2) < 0 || strncmp(date + 8, "31", 2) > 0)
+		return;
+
+	core_build_version.name = name;
+	core_build_version.date = date;
+}
+
+void fpga_init() {
+	char version_line[CORE_VERSION_NAME_SIZE + CORE_VERSION_DATE_SIZE + 8];
 
 	OsdDoReset(SPI_RST_USR | SPI_RST_CPU | SPI_CPU_HLT,SPI_RST_CPU | SPI_CPU_HLT);
 
@@ -227,11 +277,16 @@ void fpga_init() {
 
 	BootHome();
 
-	snprintf(rtl_ver, 128, "Minimig AGA%s version 20%d-%d-%d", ver_beta ? " BETA" : "",
-		ver_major, ver_minor, ver_minion);
-	BootPrintEx(rtl_ver);
-	snprintf(rtl_ver, 128, "Firmware version: %s",MM_FIRMWARE_VERSION);
-	BootPrintEx(rtl_ver);
+	if (core_build_version.name) {
+		snprintf(version_line, sizeof(version_line), "CORE %s %s",
+			core_build_version.name, core_build_version.date);
+		BootPrintEx(version_line);
+	} else {
+		BootPrintEx("CORE unavailable");
+	}
+	snprintf(version_line, sizeof(version_line), "FW %s %s",
+		firmware_build_version.name, firmware_build_version.date);
+	BootPrintEx(version_line);
 	BootPrintEx(" ");
 	BootPrintEx("Minimig AGA by Rok Krajnc.  Original Minimig by Dennis van Weeren.");
 	BootPrintEx("Updates by Jakub Bednarski, Tobias Gubener, Sascha Boing, A.M. Robinson & others");

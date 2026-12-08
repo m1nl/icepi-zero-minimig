@@ -12,7 +12,13 @@ LIB_DIR=$(832DIR)/lib832
 INCLUDE_DIR = $(832DIR)/include
 STARTUP_DIR = $(832DIR)/Lib
 
-ROMGEN = ../../EightThirtyTwo/romgen/romgen
+ROMGEN = $(832DIR)/romgen/romgen
+PYTHON ?= python3
+VERSION_TOOL = ../build_version.py
+VERSION_DEFINITIONS = ../build_version.h
+ifneq ($(origin CORE_VERSION),undefined)
+override export CORE_VERSION := $(value CORE_VERSION)
+endif
 
 # we use mincrt0.s from here
 STARTUP_DIR = .
@@ -26,8 +32,8 @@ PROJECT=OSDBoot_832
 
 CFLAGS  = -+ -c99 -Dprg_start=0x2000 -DOSDNAME=\"832OSDU0BIN\" -O=1311 -size -unsigned-char -DNULL=0 -I. -I$(INCLUDE_DIR)/ -I$(COMMON_DIR)/ -I../OSD/
 ASFLAGS = -eb
-LDFLAGS  = -eb -s_STACKSIZE=0x240
-ROMGENFLAGS =
+LDFLAGS  = -eb
+override BOOT_STACK_SIZE := 0x240
 
 ### variables ###
 
@@ -43,10 +49,18 @@ ALL_SOURCES = $(LIB_DIR)/crt0.a $(ASM_SOURCES) $(COMMON_SOURCES) $(LIB_DIR)/lib8
 
 ### build rules ###
 
-all: $(PROJECT).bin $(PROJECT)_ROM.vhd
+.PHONY: all clean FORCE
+.DELETE_ON_ERROR:
+all: $(PROJECT).bin $(PROJECT)_ROM.vhd $(PROJECT)_ROM_word.vhd
 
-$(PROJECT).bin: bootdiag.h $(ALL_SOURCES)
-	$(LD) $(LDFLAGS) -M $(PROJECT).map -o $@ $(ALL_SOURCES)
+$(BUILD_DIR)/core-version.bin: FORCE $(VERSION_TOOL) $(VERSION_DEFINITIONS) | $(BUILD_DIR)
+	$(PYTHON) $(VERSION_TOOL) core $@
+
+$(BUILD_DIR)/$(PROJECT).bin $(PROJECT).map &: Makefile $(ALL_SOURCES) | $(BUILD_DIR)
+	$(LD) $(LDFLAGS) -s_STACKSIZE=$(BOOT_STACK_SIZE) -M $(PROJECT).map -o $(BUILD_DIR)/$(PROJECT).bin $(ALL_SOURCES)
+
+$(PROJECT).bin: $(BUILD_DIR)/$(PROJECT).bin $(PROJECT).map $(BUILD_DIR)/core-version.bin $(VERSION_TOOL) $(VERSION_DEFINITIONS)
+	$(PYTHON) $(VERSION_TOOL) rom $@ $(BUILD_DIR)/$(PROJECT).bin $(PROJECT).map $(BUILD_DIR)/core-version.bin --stack-size $(BOOT_STACK_SIZE)
 
 # clean
 clean:
@@ -54,28 +68,30 @@ clean:
 	@-rm -rf $(BUILD_DIR)/*.o
 	@-rm *.asm
 
-$(ROMGEN): ../romgen/romgen.c
-	make -C ../romgen/
+$(ROMGEN): $(832DIR)/romgen/romgen.c
+	$(MAKE) -C $(832DIR)/romgen
 
-%_ROM.vhd: %.bin $(ROMGEN)
-	sed 's/soc_firmware/$*_ROM/' >$*_ROM.vhd <$(RTL_DIR)/rom_prologue.vhd
-	$(ROMGEN) $*.bin >>$*_ROM.vhd
-	cat >>$*_ROM.vhd $(RTL_DIR)/rom_epilogue.vhd
-	sed 's/soc_firmware/$*_ROM/' >$*_ROM_word.vhd <$(RTL_DIR)/rom_prologue_word.vhd
-	$(ROMGEN) -w $*.bin >>$*_ROM_word.vhd
-	cat >>$*_ROM_word.vhd $(RTL_DIR)/rom_epilogue_word.vhd
+%_ROM.vhd %_ROM_word.vhd &: %.bin $(ROMGEN) $(addprefix $(RTL_DIR),rom_prologue.vhd rom_epilogue.vhd rom_prologue_word.vhd rom_epilogue_word.vhd)
+	{ sed 's/soc_firmware/$*_ROM/' $(RTL_DIR)/rom_prologue.vhd && \
+	  $(ROMGEN) $*.bin && cat $(RTL_DIR)/rom_epilogue.vhd; } >$*_ROM.vhd.tmp
+	{ sed 's/soc_firmware/$*_ROM/' $(RTL_DIR)/rom_prologue_word.vhd && \
+	  $(ROMGEN) -w $*.bin && cat $(RTL_DIR)/rom_epilogue_word.vhd; } >$*_ROM_word.vhd.tmp
+	mv $*_ROM.vhd.tmp $*_ROM.vhd
+	mv $*_ROM_word.vhd.tmp $*_ROM_word.vhd
+
+boot.asm: bootdiag.h
 
 bootdiag.h: bootdiag.s
 	vasmm68k_mot -Fbin bootdiag.s -o bootdiag.bin
 	xxd -i bootdiag.bin > bootdiag.h
 
-%.asm: %.c
+%.asm: %.c | $(BUILD_DIR)/core-version.bin
 	$(CC) $(CFLAGS) -o=$@ $<
 
-$(BUILD_DIR)/%.o: %.asm $(BUILD_DIR)
+$(BUILD_DIR)/%.o: %.asm | $(BUILD_DIR)
 	$(AS) $(ASFLAGS) -o $@ $<
 
-$(BUILD_DIR)/%.o: $(STARTUP_DIR)/%.S $(BUILD_DIR)
+$(BUILD_DIR)/%.o: $(STARTUP_DIR)/%.S | $(BUILD_DIR)
 	$(AS) $(ASFLAGS) -o $@ $<
 
 $(BUILD_DIR):

@@ -75,8 +75,6 @@ extern char DirEntryLFN[MAXDIRENTRIES][261];
 char DirEntryInfo[MAXDIRENTRIES][5]; // disk number info of dir entries
 char DiskInfo[5]; // disk number info of selected entry
 
-extern const char version[];
-
 const char *config_filter_msg[] =  {"none", "HORIZONTAL", "VERTICAL", "H+V"};
 const char *config_memory_chip_msg[] = {"0.5 MB", "1.0 MB", "1.5 MB", "2.0 MB"};
 const char *config_memory_slow_msg[] = {"none  ", "0.5 MB", "1.0 MB", "1.5 MB"};
@@ -222,6 +220,28 @@ static void NextStorageType(hardfileTYPE *devices, unsigned int unit)
         devices[unit].present=HDF_IS_CD(next);
     }
     devices[unit].enabled=next;
+}
+
+static void WriteAboutVersion(unsigned char row, const char *label,
+	const struct BuildVersion *build)
+{
+	enum { NameColumns = 24 };
+	char line[NameColumns + 1];
+	const char *name = build->name ? build->name : "";
+
+	snprintf(line, sizeof(line), "%s %s", label,
+		build->date ? build->date : "unavailable");
+	OsdWrite(row++, line, 0, 0);
+
+	for (int i = 0; i < 2; ++i) {
+		unsigned int len = strlen(name);
+		if (len > NameColumns)
+			len = NameColumns;
+		memcpy(line, name, len);
+		line[len] = 0;
+		OsdWrite(row++, line, 0, 0);
+		name += len;
+	}
 }
 
 void HandleUI(void)
@@ -805,22 +825,12 @@ void HandleUI(void)
         OsdColor(OSDCOLOR_SUBMENU);
 		helptext=helptexts[HELPTEXT_NONE];
 		menumask=0x01;	// Just Exit
- 		OsdSetTitle("About",0);
-		OsdDrawLogo(0,0,1);
-		OsdDrawLogo(1,1,1);
-		OsdDrawLogo(2,2,1);
-		OsdDrawLogo(3,3,1);
-		OsdDrawLogo(4,4,1);
-		OsdDrawLogo(6,6,1);
-//        OsdWrite(1, "", 0,0);
-//        OsdWriteDoubleSize(2,"   Minimig",0);
-//        OsdWriteDoubleSize(3,"   Minimig",1);
-//        OsdWrite(4, "", 0,0);
-        OsdWrite(5, "", 0,0);
+		OsdSetTitle("About",0);
+		WriteAboutVersion(0, "CORE", &core_build_version);
+		WriteAboutVersion(3, "FW", &firmware_build_version);
         OsdWrite(6, "", 0,0);
         OsdWrite(7, STD_BACK, menusub == 0,0);
 
-		StarsInit();
 		ScrollReset();
 
 		parentstate = menustate;
@@ -828,14 +838,7 @@ void HandleUI(void)
         break;
 
 	case MENU_ABOUT2 :
-		StarsUpdate();
-		OsdDrawLogo(0,0,1);
-		OsdDrawLogo(1,1,1);
-		OsdDrawLogo(2,2,1);
-		OsdDrawLogo(3,3,1);
-		OsdDrawLogo(4,4,1);
-		OsdDrawLogo(6,6,1);
-		ScrollText(5,"                                 Minimig AGA by Rok Krajnc, ported to Turbo Chameleon 64 by Alastair M. Robinson.  Original Minimig by Dennis van Weeren with chipset improvements by Jakub Bednarski and Sascha Boing.  TG68K softcore by Tobias Gubener.  Menu / disk code by Dennis van Weeren, Jakub Bednarski, Alastair M. Robinson and Christian Vogelgsang.  Minimig logo based on a design by Loriano Pagni.  Minimig is distributed under the terms of the GNU General Public License version 3.",0,0,0);
+		ScrollText(6,"                                 Minimig AGA by Rok Krajnc, ported to Turbo Chameleon 64 by Alastair M. Robinson.  Original Minimig by Dennis van Weeren with chipset improvements by Jakub Bednarski and Sascha Boing.  TG68K softcore by Tobias Gubener.  Menu / disk code by Dennis van Weeren, Jakub Bednarski, Alastair M. Robinson and Christian Vogelgsang.  Minimig logo based on a design by Loriano Pagni.  Minimig is distributed under the terms of the GNU General Public License version 3.",0,0,0);
         if (select || menu)
         {
 			menusub = parentsub;

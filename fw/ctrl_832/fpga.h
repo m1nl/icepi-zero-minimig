@@ -14,6 +14,15 @@ void ClearMemory(unsigned long base, unsigned long size);
 unsigned char GetFPGAStatus(void);
 void fpga_init();
 
+struct BuildVersion {
+	const char *name;
+	const char *date;
+};
+
+void CaptureCoreVersion(void);
+extern struct BuildVersion core_build_version;
+extern const struct BuildVersion firmware_build_version;
+
 extern int checksum_pre;
 
 #endif
