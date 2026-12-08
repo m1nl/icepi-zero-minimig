@@ -44,7 +44,8 @@ module minimig_virtual_top #(
 	parameter haveaga = 1,
 	parameter haveusbhid = 0,
 	parameter haveauxspi = 0,
-	parameter haveuart = 0
+	parameter haveuart = 0,
+	parameter integer clk_28_hz = 28_359_380
 ) (
 	// JTAG inputs
 	output sys_tdo,
@@ -894,7 +895,7 @@ minimig #(
 	.wide_hblank(0),
 	.usepaulaaudiofilter(usepaulaaudiofilter),
 	.usetoccata(usetoccata),
-	.toccata_clk_hz(usetoccata ? 28_571_429 : 28_359_380)
+	.toccata_clk_hz(clk_28_hz)
 ) minimig
 (
 	// JTAG

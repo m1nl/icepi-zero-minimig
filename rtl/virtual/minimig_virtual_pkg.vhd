@@ -26,7 +26,8 @@ package minimig_virtual_pkg is
 	  haveaga : integer := 1;
 	  haveusbhid : integer := 0;
 	  haveauxspi : integer := 0;
-	  haveuart : integer := 1
+	  haveuart : integer := 1;
+	  clk_28_hz : integer := 28_359_380
 	);
 	PORT
 	(

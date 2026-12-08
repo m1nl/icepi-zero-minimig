@@ -227,6 +227,7 @@ begin
 
 	virtual_top : component minimig_virtual_top
 	generic map (
+		clk_28_hz => amiga_clk_28_hz,
 		hostonly => 0,
 		debug => 0,
 		spimux => 0,
