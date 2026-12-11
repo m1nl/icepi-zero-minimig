@@ -40,7 +40,7 @@ $(BUILD_DIR)/mmc_error_test: mmc_error_test.c $(FW)/mmc.c $(FW)/errors.c $(wildc
 $(BUILD_DIR)/boot_spi_test: boot_spi_test.c ../../ctrl_boot_832/spi.c ../../ctrl_boot_832/spi.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -Werror $(SANITIZE) boot_spi_test.c -o $@
 
-$(BUILD_DIR)/keyboard_queue_test: keyboard_queue_test.c $(FW)/keyboard.c $(FW)/hardware.h $(FW)/interrupts.h | $(BUILD_DIR)
+$(BUILD_DIR)/keyboard_queue_test: keyboard_queue_test.c $(FW)/keyboard.c $(FW)/hardware.h $(FW)/interrupts.h $(FW)/osd.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -Werror $(SANITIZE) keyboard_queue_test.c -o $@
 
 $(BUILD_DIR)/boot_retry_test: boot_retry_test.c $(FW)/main.c $(wildcard $(FW)/*.h) | $(BUILD_DIR)

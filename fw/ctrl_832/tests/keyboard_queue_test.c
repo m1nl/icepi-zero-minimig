@@ -34,6 +34,7 @@ static void reset_queue(void) {
     for (i = 0; i < 4; ++i) keyboard_held[i] = 0;
     keyboard_head = keyboard_tail = keyboard_waiting = 0;
     keyboard_deadline = keyboard_queue_overflows = 0;
+    keyboard_menu_down = keyboard_menu_press = 0;
     simulated_ms = simulated_status = writes = 0;
     interrupts_enabled = 0;
 }
@@ -45,7 +46,7 @@ int main(void) {
     assert(writes == 1 && sent[0] == 0x8000);
     simulated_status = KEYBOARD_BUSY;
     for (i = 1; i < 127; ++i)
-        assert(KeyboardSend(0x8000U | i));
+        assert(KeyboardSend(0x8000U | (i + (i >= KEY_MENU))));
     assert(writes == 1); /* No duplicate or separate OSD delivery. */
     for (i = 0; i < 1000; ++i)
         KeyboardService();
@@ -58,7 +59,8 @@ int main(void) {
         simulated_status = 0; /* ACK retires the previous head. */
         before = writes;
         KeyboardService();
-        assert(writes == before + 1 && sent[writes - 1] == (0x8000U | i));
+        assert(writes == before + 1 &&
+            sent[writes - 1] == (0x8000U | (i + (i >= KEY_MENU))));
         simulated_status = KEYBOARD_BUSY;
         KeyboardService();
         assert(writes == before + 1);
@@ -68,6 +70,8 @@ int main(void) {
     KeyboardService();
     assert(writes == before && !keyboard_waiting && keyboard_head == keyboard_tail);
     for (i = 0; i < 512; ++i) {
+        if ((i & 127) == KEY_MENU)
+            continue;
         before = writes;
         assert(KeyboardSend(0x8000U | (i & 255)));
         assert(writes == before + 1 && sent[writes - 1] == (0x8000U | (i & 255)));

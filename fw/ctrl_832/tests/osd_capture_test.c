@@ -46,26 +46,22 @@ int main(void) {
     interrupts_enabled = 1;
     assert(KeyboardSendMain(0x8020)); /* Held guest key. */
     simulated_status = KEYBOARD_BUSY;
-    assert(KeyboardSendMain(0x8069)); /* OSD trigger must also be released. */
+    assert(KeyboardSendMain(0x8000 | KEY_MENU));
+    assert(writes == 1 && KeyboardTakeMenuPress());
     OsdShow(DISABLE_KEYBOARD);
     assert(!osd_visible && !OsdPoll() && !captures && interrupts_enabled);
     /* New presses are still forwarded normally while opening is pending. */
     assert(KeyboardSendMain(0x8060)); /* Left shift, from any firmware producer. */
     simulated_status = 0;
     KeyboardPoll();
-    assert(writes == 2 && sent[1] == 0x8069);
-    KeyboardPoll();
-    assert(writes == 3 && sent[2] == 0x8060);
+    assert(writes == 2 && sent[1] == 0x8060);
     KeyboardPoll();
     assert(!OsdPoll()); /* Queue drained, but held bitmap is not empty. */
     assert(KeyboardSendMain(0x80a0));
     simulated_status = KEYBOARD_BUSY;
-    assert(KeyboardSendMain(0x80e9));
     assert(KeyboardSendMain(0x80e0));
     assert(!OsdPoll()); /* Bitmap clear, but releases are still queued. */
     simulated_status = 0;
-    assert(!OsdPoll());
-    assert(sent[writes - 1] == 0x80e9);
     assert(!OsdPoll());
     assert(sent[writes - 1] == 0x80e0);
     simulated_status = KEYBOARD_BUSY;
@@ -73,6 +69,14 @@ int main(void) {
     simulated_status = 0;
     assert(OsdPoll() && captures == 1 && osd_visible && osd_mode == 3);
     assert(interrupts_enabled && OsdPoll() && captures == 1);
+    before = writes;
+    assert(KeyboardSendMain(0x8000 | KEY_MENU));
+    assert(!KeyboardTakeMenuPress()); /* The held trigger cannot toggle again. */
+    assert(KeyboardSendMain(0x8000 | KEY_MENU | KEY_UPSTROKE));
+    assert(!KeyboardTakeMenuPress() && writes == before);
+    assert(KeyboardSendMain(0x8000 | KEY_MENU));
+    assert(KeyboardTakeMenuPress()); /* A new press after release is accepted. */
+    assert(KeyboardSendMain(0x8000 | KEY_MENU | KEY_UPSTROKE));
 
     /* Replacing an already captured menu with an error must not wait on
      * keys being used inside OSD; the guest is already protected. */
@@ -138,7 +142,20 @@ int main(void) {
     assert(!interrupts_enabled && !config.video_mode && video_writes == 2);
     assert(KeyboardSend(0x80c0));
     assert(!KeyboardKeyDown(KEY_SPACE));
-    puts("PASS: deferred OSD capture, held keys/modifiers, continued input, final ACK/timeout, cancellation and atomic capture");
+
+    /* With no guest keys held, capture completes on the first attempt. */
+    reset_queue();
+    interrupts_enabled = 1;
+    OsdHide();
+    before = captures;
+    assert(KeyboardSendMain(0x8000 | KEY_MENU));
+    assert(KeyboardTakeMenuPress());
+    OsdShow(DISABLE_KEYBOARD);
+    assert(osd_visible && captures == before + 1 && writes == 0);
+    assert(KeyboardSendMain(0x8000 | KEY_MENU | KEY_UPSTROKE));
+    assert(!KeyboardTakeMenuPress() && writes == 0);
+
+    puts("PASS: OSD press capture, held guest keys, continued input, final ACK/timeout, cancellation and atomic capture");
     puts("PASS: Space-reset restores mode 0 and offsets, preserves filters and ISR interrupt state; ordinary reset preserves mode");
     return 0;
 }

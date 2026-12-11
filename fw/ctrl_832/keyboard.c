@@ -1,5 +1,6 @@
 #include "hardware.h"
 #include "interrupts.h"
+#include "osd.h"
 
 /* Up to 127 keys, including the in-flight head entry. Static storage keeps the
  * controller's 4 KiB stack free. Mouse events bypass this keyboard queue.
@@ -17,6 +18,8 @@ static unsigned int keyboard_waiting;
  * Track arrivals even on overflow so a held key still delays OSD capture.
  */
 static volatile unsigned int keyboard_held[4];
+static unsigned char keyboard_menu_down;
+static volatile unsigned char keyboard_menu_press;
 
 volatile unsigned int keyboard_queue_overflows;
 
@@ -54,6 +57,17 @@ int KeyboardSend(unsigned short event) {
     }
 
     key = event & 0x7fU;
+    if (key == KEY_MENU) {
+        /* Reserve both edges for the controller. */
+        if (event & KEY_UPSTROKE) {
+            keyboard_menu_down = 0;
+        } else if (!keyboard_menu_down) {
+            keyboard_menu_down = 1;
+            keyboard_menu_press = 1;
+        }
+        return 1;
+    }
+
     mask = 1U << (key & 31);
     if (event & 0x80U)
         keyboard_held[key >> 5] &= ~mask;
@@ -92,6 +106,15 @@ int KeyboardKeyDown(unsigned char key) {
 /* Main-context entry points. The callers here run with interrupts enabled;
  * do not call these from an ISR or an existing interrupt-disabled section.
  */
+int KeyboardTakeMenuPress(void) {
+    int pressed;
+    DisableInterrupts();
+    pressed = keyboard_menu_press;
+    keyboard_menu_press = 0;
+    EnableInterrupts();
+    return pressed;
+}
+
 void KeyboardPoll(void) {
     DisableInterrupts();
     KeyboardService();

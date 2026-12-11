@@ -264,11 +264,16 @@ void HandleUI(void)
 	char s[40];
 
     /* Preserve the requested menu state until input can be captured safely. */
-    if (!OsdPoll())
+    if (!OsdPoll()) {
+        /* Capture is already pending. Coalesce further OSD presses. */
+        (void)KeyboardTakeMenuPress();
         return;
+    }
 
     // get user control codes
     c = OsdGetCtrl();
+    if (!c && KeyboardTakeMenuPress())
+        c = KEY_MENU;
 
     // decode and set events
     menu = false;

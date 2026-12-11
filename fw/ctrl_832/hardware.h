@@ -67,6 +67,8 @@ void KeyboardPoll(void);
 int KeyboardIdle(void);
 /* Atomic snapshot; safe in main or ISR context. Uses Amiga raw key codes. */
 int KeyboardKeyDown(unsigned char key);
+/* Main context, interrupts enabled. Consume one pending OSD key press. */
+int KeyboardTakeMenuPress(void);
 extern volatile unsigned int keyboard_queue_overflows;
 
 #define EnableCard() HW_SPI(HW_SPI_CS) = 0x02
