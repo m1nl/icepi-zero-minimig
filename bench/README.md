@@ -12,6 +12,7 @@ in temporary directories unless an existing Makefile specifies otherwise.
 | `rtg_hdmi/` | RTG pixels/repetition, DMA addresses/contention, MMIO, IRQ, FIFO reset, HDMI timing, serializer, clock switching, audio and OSD tests |
 | [`ide/`](ide/README.md) | IDE/FIFO packet phases, abort/reset recovery and ATA read/write tests |
 | [`sd/`](sd/README.md) | SD SPI clock limits, byte transfers and direct sector clocks using production HDL and firmware dividers |
+| `usb_hid/` | Controller firmware uploads to the USB host's writable microcode RAM |
 | `rtg_area/` | Isolated ECP5 resource assessments, equivalence checks and optimization patches |
 | `cpu_cache_fsm/` | Cache handshake/FSM and TG68K paired memory accesses; small-cache variant is the default |
 | `cpu_cache_tags/` | Historical parameterized cache tag tests |
@@ -32,6 +33,7 @@ Run from the repository root (the Python runners also work from other directorie
 make -C bench/input test
 make -C bench/ide test
 make -C bench/sd test
+python3 bench/usb_hid/run.py
 python3 bench/rtg_hdmi/run.py
 python3 bench/rtg_hdmi/run.py reset config top_config
 python3 bench/rtg_hdmi/run.py audio_counter
@@ -62,6 +64,9 @@ test source lives under `amiga_sw/rtg/tests/`; the old entry point in
 `bench/rtg_hdmi/test_driver_fallback.py` delegates there. Icarus Verilog and Python 3 are required. Full-frame and SDRAM tests use
 Verilator by default because Icarus is much slower for these tests; use
 `--sim iverilog` to override it.
+
+The USB firmware upload test uses GHDL synthesis and Icarus Verilog to connect
+production `cfide` to the USB host and its writable RAM.
 
 Run the standalone Paula audio filter test with Icarus Verilog.
 

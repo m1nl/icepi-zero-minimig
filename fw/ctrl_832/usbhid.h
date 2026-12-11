@@ -40,6 +40,8 @@ static inline int usbhid_test_key(unsigned char code) { return usbhid_keytable[c
 static inline char usbhid_get_typ(unsigned int port) { return usbhid_typ[port % USBHID_PORTS]; }
 
 void usbhid_init(void);
+void usbhid_load_firmware(void);
+int usbhid_firmware_loaded(void);
 void usbhid_handle(void);
 void usbhid_inthandler(void);
 

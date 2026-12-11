@@ -125,7 +125,23 @@ Not working:
 
 The 8BitDo retro keyboard does not send report events even after successful enumeration. It appears the keyboard exposes two interfaces (mouse + keyboard), and both must be enumerated before reports start being received. There are also reports that this keyboard supports only NKRO and not 6KRO, despite BOOT protocol support (typically associated with 6KRO) being required by the HID standard. Further work may be done to add support for this keyboard, but no guarantees can be made given the extent of changes that may be required.
 
-Other low-speed and full-speed USB 2.0 HID devices should generally work as well. However, avoid composite devices that include built-in USB hub or keyboard + mouse functionality. Each port supports only a single device, as it has a separate USB soft controller attached to it.
+Other low-speed and full-speed USB 2.0 HID devices should generally work as well. However, avoid composite devices that include built-in USB hub or keyboard + mouse functionality. The two ports share one USB host, and each port supports a single directly attached device.
+
+### Updating USB HID microcode
+
+Use the updated FPGA bitstream and its matching `832OSDU0.bin`. Copy the
+generated `usb_hid_host_rom.bin` to the SD-card root as `USBHID.BIN`, then
+power cycle the board.
+The controller loads the image on the first successful SD mount and restarts
+both USB ports. The boot splash confirms the upload with
+**USB HID firmware loaded from USBHID.BIN**.
+
+`USBHID.BIN` contains 1–2,048 bytes of raw UKP microcode. The loader zero-pads
+shorter images. To restore the built-in microcode, remove `USBHID.BIN` from the
+card and power cycle the board.
+
+See the [USB HID host README](rtl/usb_hid_host/README.md#microcode-processor) for
+microcode development details.
 
 ## Usage
 

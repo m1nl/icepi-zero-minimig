@@ -122,6 +122,7 @@ int Init() {
 			int key;
 			int override=0;
 			ChangeDirectory(DIRECTORY_ROOT);
+			usbhid_load_firmware();
 			LoadConfigurationTitles();
 			config.kickstart.name[0]=0;
 			SetConfigurationFilename(0); // Use default config

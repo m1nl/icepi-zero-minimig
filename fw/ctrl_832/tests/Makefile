@@ -9,6 +9,7 @@ CFLAGS := -std=c99 -g -Wall -Wextra -Wno-int-to-pointer-cast
 test: $(BUILD_DIR)/osd_capture_test $(BUILD_DIR)/boot_retry_test $(BUILD_DIR)/keyboard_queue_test $(BUILD_DIR)/atapi_test $(BUILD_DIR)/fat_test $(BUILD_DIR)/hdd_bounds_test $(BUILD_DIR)/hdd_bounds_read_unchecked_test $(BUILD_DIR)/mmc_error_test $(BUILD_DIR)/boot_spi_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/osd_capture_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/boot_retry_test
+	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/boot_retry_test no-usb-image
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/keyboard_queue_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/atapi_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/fat_test

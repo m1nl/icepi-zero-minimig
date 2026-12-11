@@ -2,11 +2,19 @@
 #include "amiga_rawkey.h"
 #include "c64keys.h"
 #include "config.h"
+#include "fat.h"
+#include "hardware.h"
 #include "menu.h"
 #include "osd.h"
 #include "usbhid_keycodes.h"
 #include <stdio.h>
 #include <string.h>
+
+#define USBHID_LOADER_CONTROL (*(volatile unsigned int *)0x0fffff30)
+#define USBHID_LOADER_DATA (*(volatile unsigned int *)0x0fffff34)
+#define USBHID_LOADER_BEGIN 1u
+#define USBHID_LOADER_RUN 2u
+#define USBHID_IMAGE_SIZE 2048u
 
 #define BSWAP32(v)                                                                                                    \
     ((((v) & 0xff000000u) >> 24) | (((v) & 0x00ff0000u) >> 8) | (((v) & 0x0000ff00u) << 8) |                          \
@@ -152,6 +160,48 @@ __constructor(102.usbhid) void usbhid_init(void) {
     mouse_buttons0 = 0;
 
     puts("USB HID init\n");
+}
+
+static int firmware_loaded;
+
+void usbhid_load_firmware(void) {
+    static int checked;
+    static unsigned char image[USBHID_IMAGE_SIZE];
+    fileTYPE file;
+    unsigned int offset;
+
+    if (checked)
+        return;
+    checked = 1;
+
+    if (!(PLATFORM & (1 << PLATFORM_USBHID)) ||
+        !FileOpenPath(&file, DIRECTORY_ROOT, "USBHID.BIN"))
+        return;
+
+    if (!file.size || file.size > sizeof(image)) {
+        puts("USBHID.BIN has an invalid size.");
+        return;
+    }
+
+    /* Finish reading the file before taking the USB host offline. */
+    for (offset = 0; offset < file.size; offset += 512) {
+        if ((offset && !FileSeekChecked(&file, offset / 512)) ||
+            !FileReadChecked(&file, image + offset)) {
+            puts("USBHID.BIN read failed.");
+            return;
+        }
+    }
+    memset(image + file.size, 0, sizeof(image) - file.size);
+
+    USBHID_LOADER_CONTROL = USBHID_LOADER_BEGIN;
+    for (offset = 0; offset < sizeof(image); ++offset)
+        USBHID_LOADER_DATA = image[offset];
+    USBHID_LOADER_CONTROL = USBHID_LOADER_RUN;
+    firmware_loaded = 1;
+}
+
+int usbhid_firmware_loaded(void) {
+    return firmware_loaded;
 }
 
 void usbhid_handle(void) {

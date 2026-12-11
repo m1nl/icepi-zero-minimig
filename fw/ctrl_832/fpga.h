@@ -12,7 +12,7 @@ char PrepareBootUpload(unsigned char base, unsigned char size);
 void BootExit(void);
 void ClearMemory(unsigned long base, unsigned long size);
 unsigned char GetFPGAStatus(void);
-void fpga_init();
+void fpga_init(void);
 
 struct BuildVersion {
 	const char *name;

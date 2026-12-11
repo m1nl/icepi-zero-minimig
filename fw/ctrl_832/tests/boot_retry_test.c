@@ -33,6 +33,8 @@ static int AckInterrupt(void) { return 0; }
 #define SD_FAILURES 128
 static jmp_buf finished;
 static unsigned int attempts, completed_boots, ui_calls, error_pages, disk_calls;
+static unsigned int usb_firmware_load_calls;
+static int usb_firmware_present, usb_firmware_loaded;
 static int guest_held;
 static int space_down;
 static unsigned int video_restores;
@@ -73,6 +75,14 @@ unsigned int FindDrive(void) {
     return attempts != SD_FAILURES + 1;
 }
 void ChangeDirectory(unsigned long directory) { assert(directory == DIRECTORY_ROOT); }
+void usbhid_load_firmware(void) {
+    assert(attempts == SD_FAILURES + 2 + completed_boots && !interrupts_enabled);
+    if (usb_firmware_load_calls++ == 0)
+        usb_firmware_loaded = usb_firmware_present;
+}
+int usbhid_firmware_loaded(void) {
+    return usb_firmware_loaded;
+}
 void LoadConfigurationTitles(void) {}
 void SetConfigurationFilename(int slot) { assert(slot == 0); }
 unsigned char LoadConfiguration(fileTYPE *cfgfile) {
@@ -95,7 +105,10 @@ int ApplyConfiguration(char reload, char drives, char ignoreoverclock) {
     }
     return 1;
 }
-void fpga_init(void) { assert(!ErrorFatal); }
+void fpga_init(void) {
+    assert(!ErrorFatal && usb_firmware_load_calls == completed_boots + 1);
+    assert(usbhid_firmware_loaded() == usb_firmware_present);
+}
 unsigned char OsdGetCtrl(void) { return KEY_F2; }
 char BootPrint(const char *text) { (void)text; return 0; }
 void BootPrintEx(char *text) { (void)text; }
@@ -139,6 +152,7 @@ void HandleUI(void) {
         assert(completed_boots == 5 && attempts == SD_FAILURES + 6);
         assert(disk_calls == 5 && error_pages == SD_FAILURES + 1);
         assert(ui_calls == SD_FAILURES + 6 && video_restores == 3);
+        assert(usb_firmware_load_calls == completed_boots);
         ui_active = 0;
         longjmp(finished, 1);
     }
@@ -146,9 +160,13 @@ void HandleUI(void) {
     ui_active = 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    (void)argv;
+    usb_firmware_present = argc == 1;
     if (!setjmp(finished)) firmware_main();
     puts("PASS: repeated SD/mount failures, deferred UI retries, recovery, normal reboot and early interrupt setup");
     puts("PASS: Space cold boot overrides loaded modes, detects presses during config/ROM loading before reset release and is not sticky");
+    puts(usb_firmware_present ? "PASS: splash receives USB firmware loaded status" :
+                                "PASS: splash receives USB firmware absent status");
     return 0;
 }

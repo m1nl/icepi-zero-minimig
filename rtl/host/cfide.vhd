@@ -214,6 +214,9 @@ signal usbtohost_0 : std_logic_vector(31 downto 0);
 signal usb_select_1 : std_logic;
 signal usbtohost_1 : std_logic_vector(31 downto 0);
 
+signal usb_load_select : std_logic;
+signal usb_load_ack : std_logic;
+
 signal usb_joya_en : std_logic;
 signal usb_joyb_en : std_logic;
 
@@ -306,6 +309,8 @@ begin
 				if spi_ready='1' then
 					ack <= '1';
 				end if;
+			elsif usb_load_select='1' and wr='1' then
+				ack <= usb_load_ack;
 			elsif wr='0' then
 				ack <= '1';
 			elsif rs232_select='1' or input_select='1' or audio_select='1' or platform_select='1' or rtc_select='1' then
@@ -350,6 +355,10 @@ rtc_select <= spirtcpresent when addr(27)='1' and addr(7 downto 4)=X"7" else '0'
 usb_select_0 <= usbhidpresent when addr(27)='1' and addr(7 downto 4)=X"6" else '0';
 usb_select_1 <= usbhidpresent when addr(27)='1' and addr(7 downto 4)=X"5" else '0';
 aux_spi_select <= auxspipresent when addr(27)='1' and addr(7 downto 4)=X"4" else '0';
+
+-- USB loader at CPU addresses 0x0fffff30 and 0x0fffff34. The 832 bridge
+-- XORs the address with 0x00680000 before passing it to cfide.
+usb_load_select <= usbhidpresent when addr(31 downto 4)=x"0f97ff3" and addr(3)='0' else '0';
 
 -- RTC handling at 0fffff70
 process (clk_28, reset_n)
@@ -864,6 +873,15 @@ begin
 		signal usbreset_sync1 : std_logic;
 		signal usbreset_sync2 : std_logic;
 
+		constant USB_IMAGE_SIZE : natural := 2048;
+		signal upload_begin, upload_run : std_logic;
+		signal upload_hold : std_logic := '0';
+		signal upload_reset_usb : std_logic_vector(1 downto 0) := "00";
+		signal upload_reset_seen : std_logic := '0';
+		signal upload_reset_sys : std_logic_vector(1 downto 0);
+		signal upload_count : unsigned(11 downto 0);
+		signal upload_write : std_logic;
+
 		type sync3_t is array (0 to 1) of std_logic_vector(2 downto 0);
 		signal hid_sync           : sync3_t := (others => (others => '0'));
 		signal full_report_toggle : std_logic_vector(1 downto 0) := (others => '0');
@@ -883,7 +901,8 @@ begin
 			generic (
 				PORTS : integer := 2;
 				FULL_SPEED : integer := 1;
-				MEMORY_FILE : string := "usb_hid_host_rom.mem"
+				MEMORY_FILE : string := "usb_hid_host_rom.mem";
+				DUAL_ROM : integer := 0
 			);
 			port (
 				clk : in std_logic;
@@ -919,7 +938,13 @@ begin
 				game_extra : out std_logic_vector(7 downto 0);
 				dbg_hid_report : out std_logic_vector(63 downto 0);
 				report_port : out std_logic;
-				port_connected : out std_logic_vector(1 downto 0)
+				port_connected : out std_logic_vector(1 downto 0);
+				rom_b_addr : in std_logic_vector(10 downto 0);
+				rom_b_din : in std_logic_vector(7 downto 0);
+				rom_b_dout : out std_logic_vector(7 downto 0);
+				rom_b_en : in std_logic;
+				rom_b_we : in std_logic;
+				rom_b_clk : in std_logic
 			);
 		end component;
 	begin
@@ -937,7 +962,8 @@ begin
 		generic map (
 			PORTS => 2,
 			FULL_SPEED => 1,
-			MEMORY_FILE => "../../rtl/usb_hid_host/rom/usb_hid_host_rom.mem"
+			MEMORY_FILE => "../../rtl/usb_hid_host/rom/usb_hid_host_rom.mem",
+			DUAL_ROM => 1
 		)
 		port map (
 			clk => usbclk,
@@ -973,8 +999,65 @@ begin
 			game_extra => game_extra,
 			dbg_hid_report => raw_report,
 			report_port => report_port,
-			port_connected => connected
+			port_connected => connected,
+			rom_b_addr => std_logic_vector(upload_count(10 downto 0)),
+			rom_b_din => d(7 downto 0),
+			rom_b_dout => open,
+			rom_b_en => upload_write,
+			rom_b_we => upload_write,
+			rom_b_clk => sysclk
 		);
+
+		upload_begin <= '1' when usb_load_select='1' and req='1' and wr='1' and
+			addr(2)='0' and d(7 downto 0)=x"01" else '0';
+		upload_run <= '1' when usb_load_select='1' and req='1' and wr='1' and
+			addr(2)='0' and d(7 downto 0)=x"02" and upload_count=USB_IMAGE_SIZE else '0';
+
+		-- Wait for USB to sample reset on BEGIN and release it on RUN.
+		-- DATA writes commit on the same sysclk edge that returns the bus ACK.
+		usb_load_ack <= (upload_reset_sys(1) and upload_hold) when upload_begin='1' else
+			not (upload_reset_sys(1) or upload_hold) when upload_run='1' else '1';
+		upload_write <= '1' when reset_n='1' and usb_load_select='1' and req='1' and
+			wr='1' and ack='0' and addr(2)='1' and upload_hold='1' and
+			upload_reset_sys(1)='1' and upload_count<USB_IMAGE_SIZE else '0';
+
+		process (sysclk)
+		begin
+			if rising_edge(sysclk) then
+				-- Retain hold across system reset because the BRAM is preserved.
+				if reset_n='1' and ack='0' then
+					if upload_begin='1' then
+						upload_hold <= '1';
+					elsif upload_run='1' then
+						upload_hold <= '0';
+					end if;
+				end if;
+			end if;
+		end process;
+
+		process (sysclk, reset_n)
+		begin
+			if reset_n='0' then
+				upload_count <= (others => '0');
+				upload_reset_sys <= "00";
+			elsif rising_edge(sysclk) then
+				upload_reset_sys <= upload_reset_sys(0) & upload_reset_seen;
+				if upload_begin='1' and ack='0' then
+					upload_count <= (others => '0');
+				elsif upload_write='1' then
+					upload_count <= upload_count + 1;
+				end if;
+			end if;
+		end process;
+
+		process (usbclk)
+		begin
+			if rising_edge(usbclk) then
+				upload_reset_usb <= upload_reset_usb(0) & upload_hold;
+				-- Echo the reset sampled by UKP on this edge.
+				upload_reset_seen <= upload_reset_usb(1);
+			end if;
+		end process;
 
 		process (usbclk, reset_n)
 		begin
@@ -1181,12 +1264,13 @@ begin
 
 		usb_connected <= connected;
 
-		usbreset <= usbreset_sync2;
+		usbreset <= usbreset_sync2 or upload_reset_usb(1);
 	end block;
 end generate;
 
 gen_nousbhid : if haveusbhid=0 generate
 begin
+	usb_load_ack <= '0';
 	usb_dp(0) <= 'Z';
 	usb_dn(0) <= 'Z';
 	usb_dp(1) <= 'Z';

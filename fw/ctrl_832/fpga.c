@@ -37,6 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "fpga.h"
 #include "osd.h"
 #include "config.h"
+#include "usbhid.h"
 
 #define CMD_HDRID 0xAACA
 
@@ -266,7 +267,7 @@ void CaptureCoreVersion(void)
 	core_build_version.date = date;
 }
 
-void fpga_init() {
+void fpga_init(void) {
 	char version_line[CORE_VERSION_NAME_SIZE + CORE_VERSION_DATE_SIZE + 8];
 
 	OsdDoReset(SPI_RST_USR | SPI_RST_CPU | SPI_CPU_HLT,SPI_RST_CPU | SPI_CPU_HLT);
@@ -287,6 +288,8 @@ void fpga_init() {
 	snprintf(version_line, sizeof(version_line), "FW %s %s",
 		firmware_build_version.name, firmware_build_version.date);
 	BootPrintEx(version_line);
+	if (usbhid_firmware_loaded())
+		BootPrintEx("USB HID firmware loaded from USBHID.BIN");
 	BootPrintEx(" ");
 	BootPrintEx("Minimig AGA by Rok Krajnc.  Original Minimig by Dennis van Weeren.");
 	BootPrintEx("Updates by Jakub Bednarski, Tobias Gubener, Sascha Boing, A.M. Robinson & others");
