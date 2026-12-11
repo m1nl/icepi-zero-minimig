@@ -75,8 +75,6 @@ set_multicycle_path -from [get_cells -regexp {virtual_top\.sdram\.cache\.dtram\.
 
 set_false_path -to [get_ports {led[*]}]
 
-set_false_path -from [get_cells {virtual_top.mycfide.usbblock\.u_usb_hid_host_0.typ[*]}]
-set_false_path -from [get_cells {virtual_top.mycfide.usbblock\.u_usb_hid_host_1.typ[*]}]
 set_false_path -from [get_cells {virtual_top.mycfide.joystick_d*}]
 
 set_false_path -from [get_cells {virtual_top.minimig.overclock*}]

@@ -837,19 +837,22 @@ begin
 		signal usb_dn_o  : std_logic_vector(1 downto 0);
 		signal usb_oe : std_logic_vector(1 downto 0);
 
-		signal rom_addra : std_logic_vector(9 downto 0);
-		signal rom_douta : std_logic_vector(3 downto 0);
-		signal rom_ena   : std_logic;
+		signal report_type : std_logic_vector(1 downto 0);
+		signal full_report : std_logic;
+		signal report_port : std_logic;
+		signal connected : std_logic_vector(1 downto 0);
 
-		signal rom_addrb : std_logic_vector(9 downto 0);
-		signal rom_doutb : std_logic_vector(3 downto 0);
-		signal rom_enb   : std_logic;
+		signal raw_report : std_logic_vector(63 downto 0);
+		signal game_l, game_r, game_u, game_d : std_logic_vector(1 downto 0);
+		signal game_a, game_b, game_x, game_y, game_sel, game_sta : std_logic_vector(1 downto 0);
+		signal game_extra : std_logic_vector(7 downto 0);
+
+		type game_array is array (0 to 1) of std_logic_vector(13 downto 0);
+		signal game_input : game_array;
+		signal game_active : std_logic_vector(1 downto 0);
 
 		signal usb_typ_0 : std_logic_vector(1 downto 0);
 		signal usb_typ_1 : std_logic_vector(1 downto 0);
-
-		signal usb_full_report_0 : std_logic;
-		signal usb_full_report_1 : std_logic;
 
 		signal usb_game_0 : std_logic_vector(13 downto 0);
 		signal usb_game_1 : std_logic_vector(13 downto 0);
@@ -873,229 +876,104 @@ begin
 
 		signal hid_report_0 : std_logic_vector(63 downto 0);
 		signal hid_report_1 : std_logic_vector(63 downto 0);
+		signal has_payload_0 : std_logic;
+		signal has_payload_1 : std_logic;
 
 		component usb_hid_host
 			generic (
-				FULL_SPEED             : integer := 1;
-				KEYBOARD_SUPPORT       : integer := 1;
-				MOUSE_SUPPORT          : integer := 1;
-				GAME_SUPPORT           : integer := 1;
-				XINPUT_SWAP_AB_XY      : integer := 0;
-				FORCE_ARDUINO_KEYBOARD : integer := 1
-			);
-			port (
-				clk   : in  std_logic;
-				reset : in  std_logic;
-				cs    : in  std_logic;
-
-				usb_dm_i : in  std_logic;
-				usb_dp_i : in  std_logic;
-				usb_dm_o : out std_logic;
-				usb_dp_o : out std_logic;
-				usb_oe   : out std_logic;
-
-				typ         : out std_logic_vector(1 downto 0);
-				full_report : out std_logic;
-				connerr     : out std_logic;
-				busy        : out std_logic;
-
-				key_modifiers : out std_logic_vector(7 downto 0);
-				key_0         : out std_logic_vector(7 downto 0);
-				key_1         : out std_logic_vector(7 downto 0);
-				key_2         : out std_logic_vector(7 downto 0);
-				key_3         : out std_logic_vector(7 downto 0);
-				key_4         : out std_logic_vector(7 downto 0);
-				key_5         : out std_logic_vector(7 downto 0);
-
-				mouse_btn : out std_logic_vector(2 downto 0);
-				mouse_dx  : out signed(7 downto 0);
-				mouse_dy  : out signed(7 downto 0);
-
-				game_l   : out std_logic;
-				game_r   : out std_logic;
-				game_u   : out std_logic;
-				game_d   : out std_logic;
-
-				game_a   : out std_logic;
-				game_b   : out std_logic;
-				game_x   : out std_logic;
-				game_y   : out std_logic;
-				game_sel : out std_logic;
-				game_sta : out std_logic;
-
-				game_extra : out std_logic_vector(3 downto 0);
-
-				dbg_hid_report : out std_logic_vector(63 downto 0);
-				dbg_hid_regs   : out std_logic_vector(63 downto 0);
-
-				rom_addr : out std_logic_vector(9 downto 0);
-				rom_dout : in  std_logic_vector(3 downto 0);
-				rom_en   : out std_logic
-			);
-		end component;
-
-		component usb_hid_host_dual_rom
-			generic (
+				PORTS : integer := 2;
+				FULL_SPEED : integer := 1;
 				MEMORY_FILE : string := "usb_hid_host_rom.mem"
 			);
 			port (
 				clk : in std_logic;
-
-				addra : in  std_logic_vector(9 downto 0);
-				douta : out std_logic_vector(3 downto 0);
-				ena   : in  std_logic;
-
-				addrb : in  std_logic_vector(9 downto 0);
-				doutb : out std_logic_vector(3 downto 0);
-				enb   : in  std_logic
+				reset : in std_logic;
+				usb_dm_i : in std_logic_vector(1 downto 0);
+				usb_dp_i : in std_logic_vector(1 downto 0);
+				usb_dm_o : out std_logic_vector(1 downto 0);
+				usb_dp_o : out std_logic_vector(1 downto 0);
+				usb_oe : out std_logic_vector(1 downto 0);
+				typ : out std_logic_vector(1 downto 0);
+				full_report : out std_logic;
+				connerr : out std_logic_vector(1 downto 0);
+				key_modifiers : out std_logic_vector(7 downto 0);
+				key_0 : out std_logic_vector(7 downto 0);
+				key_1 : out std_logic_vector(7 downto 0);
+				key_2 : out std_logic_vector(7 downto 0);
+				key_3 : out std_logic_vector(7 downto 0);
+				key_4 : out std_logic_vector(7 downto 0);
+				key_5 : out std_logic_vector(7 downto 0);
+				mouse_btn : out std_logic_vector(2 downto 0);
+				mouse_dx : out signed(7 downto 0);
+				mouse_dy : out signed(7 downto 0);
+				game_l : out std_logic_vector(1 downto 0);
+				game_r : out std_logic_vector(1 downto 0);
+				game_u : out std_logic_vector(1 downto 0);
+				game_d : out std_logic_vector(1 downto 0);
+				game_a : out std_logic_vector(1 downto 0);
+				game_b : out std_logic_vector(1 downto 0);
+				game_x : out std_logic_vector(1 downto 0);
+				game_y : out std_logic_vector(1 downto 0);
+				game_sel : out std_logic_vector(1 downto 0);
+				game_sta : out std_logic_vector(1 downto 0);
+				game_extra : out std_logic_vector(7 downto 0);
+				dbg_hid_report : out std_logic_vector(63 downto 0);
+				report_port : out std_logic;
+				port_connected : out std_logic_vector(1 downto 0)
 			);
 		end component;
 	begin
-		-- Drive outputs onto the bus
-		usb_dp(0) <= usb_dp_o(0) when usb_oe(0)='1' else 'Z';
-		usb_dn(0) <= usb_dn_o(0) when usb_oe(0)='1' else 'Z';
-		usb_dp(1) <= usb_dp_o(1) when usb_oe(1)='1' else 'Z';
-		usb_dn(1) <= usb_dn_o(1) when usb_oe(1)='1' else 'Z';
+		usb_pins : for i in 0 to 1 generate
+			usb_dp(i) <= usb_dp_o(i) when usb_oe(i)='1' else 'Z';
+			usb_dn(i) <= usb_dn_o(i) when usb_oe(i)='1' else 'Z';
+			game_input(i) <= game_extra(4*i+3 downto 4*i) & game_sta(i) & game_sel(i) &
+				game_y(i) & game_x(i) & game_b(i) & game_a(i) & game_d(i) & game_u(i) & game_r(i) & game_l(i);
+		end generate;
 
-		u_rom : usb_hid_host_dual_rom
+		usb_game_0 <= game_input(0);
+		usb_game_1 <= game_input(1);
+
+		u_usb_hid_host : usb_hid_host
 		generic map (
+			PORTS => 2,
+			FULL_SPEED => 1,
 			MEMORY_FILE => "../../rtl/usb_hid_host/rom/usb_hid_host_rom.mem"
 		)
 		port map (
-			clk   => usbclk,
-			addra => rom_addra,
-			douta => rom_douta,
-			ena   => rom_ena,
-			addrb => rom_addrb,
-			doutb => rom_doutb,
-			enb   => rom_enb
-		);
-
-		u_usb_hid_host_0 : usb_hid_host
-		generic map (
-			FULL_SPEED             => 1,
-			KEYBOARD_SUPPORT       => 1,
-			MOUSE_SUPPORT          => 1,
-			GAME_SUPPORT           => 1,
-			XINPUT_SWAP_AB_XY      => 0,
-			FORCE_ARDUINO_KEYBOARD => 1
-		)
-		port map (
-			clk   => usbclk,
+			clk => usbclk,
 			reset => usbreset,
-			cs    => '1',
-
-			-- USB only
-			usb_dm_i => usb_dn(0),
-			usb_dp_i => usb_dp(0),
-			usb_dm_o => usb_dn_o(0),
-			usb_dp_o => usb_dp_o(0),
-			usb_oe   => usb_oe(0),
-
-			-- ROM only
-			rom_addr => rom_addra,
-			rom_dout => rom_douta,
-			rom_en   => open,
-
-			-- everything else unused
-			typ            => usb_typ_0,
-			full_report    => usb_full_report_0,
-			connerr        => open,
-			busy           => open,
-
-			key_modifiers  => open,
-			key_0          => open,
-			key_1          => open,
-			key_2          => open,
-			key_3          => open,
-			key_4          => open,
-			key_5          => open,
-
-			mouse_btn      => open,
-			mouse_dx       => open,
-			mouse_dy       => open,
-
-			game_l         => usb_game_0(0),
-			game_r         => usb_game_0(1),
-			game_u         => usb_game_0(2),
-			game_d         => usb_game_0(3),
-
-			game_a         => usb_game_0(4),
-			game_b         => usb_game_0(5),
-			game_x         => usb_game_0(6),
-			game_y         => usb_game_0(7),
-			game_sel       => usb_game_0(8),
-			game_sta       => usb_game_0(9),
-
-			game_extra     => usb_game_0(13 downto 10),
-
-			dbg_hid_report => hid_report_0,
-			dbg_hid_regs   => open
-		);
-
-		rom_ena <= '1';
-		rom_enb <= '1';
-
-		u_usb_hid_host_1 : usb_hid_host
-		generic map (
-			FULL_SPEED             => 1,
-			KEYBOARD_SUPPORT       => 1,
-			MOUSE_SUPPORT          => 1,
-			GAME_SUPPORT           => 1,
-			XINPUT_SWAP_AB_XY      => 0,
-			FORCE_ARDUINO_KEYBOARD => 1
-		)
-		port map (
-			clk   => usbclk,
-			reset => usbreset,
-			cs    => '1',
-
-			-- USB only
-			usb_dm_i => usb_dn(1),
-			usb_dp_i => usb_dp(1),
-			usb_dm_o => usb_dn_o(1),
-			usb_dp_o => usb_dp_o(1),
-			usb_oe   => usb_oe(1),
-
-			-- ROM only
-			rom_addr => rom_addrb,
-			rom_dout => rom_doutb,
-			rom_en   => open,
-
-			-- everything else unused
-			typ            => usb_typ_1,
-			full_report    => usb_full_report_1,
-			connerr        => open,
-			busy           => open,
-
-			key_modifiers  => open,
-			key_0          => open,
-			key_1          => open,
-			key_2          => open,
-			key_3          => open,
-			key_4          => open,
-			key_5          => open,
-
-			mouse_btn      => open,
-			mouse_dx       => open,
-			mouse_dy       => open,
-
-			game_l         => usb_game_1(0),
-			game_r         => usb_game_1(1),
-			game_u         => usb_game_1(2),
-			game_d         => usb_game_1(3),
-
-			game_a         => usb_game_1(4),
-			game_b         => usb_game_1(5),
-			game_x         => usb_game_1(6),
-			game_y         => usb_game_1(7),
-			game_sel       => usb_game_1(8),
-			game_sta       => usb_game_1(9),
-
-			game_extra     => usb_game_1(13 downto 10),
-
-			dbg_hid_report => hid_report_1,
-			dbg_hid_regs   => open
+			usb_dm_i => usb_dn,
+			usb_dp_i => usb_dp,
+			usb_dm_o => usb_dn_o,
+			usb_dp_o => usb_dp_o,
+			usb_oe => usb_oe,
+			typ => report_type,
+			full_report => full_report,
+			connerr => open,
+			key_modifiers => open,
+			key_0 => open,
+			key_1 => open,
+			key_2 => open,
+			key_3 => open,
+			key_4 => open,
+			key_5 => open,
+			mouse_btn => open,
+			mouse_dx => open,
+			mouse_dy => open,
+			game_l => game_l,
+			game_r => game_r,
+			game_u => game_u,
+			game_d => game_d,
+			game_a => game_a,
+			game_b => game_b,
+			game_x => game_x,
+			game_y => game_y,
+			game_sel => game_sel,
+			game_sta => game_sta,
+			game_extra => game_extra,
+			dbg_hid_report => raw_report,
+			report_port => report_port,
+			port_connected => connected
 		);
 
 		process (usbclk, reset_n)
@@ -1110,15 +988,40 @@ begin
 			end if;
 		end process;
 
-		-- Convert pulses to toggles in usbclk domain so they survive CDC regardless of pulse width
+		-- As with the two single-port hosts, firmware reads each report before
+		-- the next report on that port. The toggles carry the notifications to sysclk.
 		process (usbclk, reset_n)
 		begin
 			if reset_n='0' then
 				full_report_toggle <= (others => '0');
+				usb_typ_0 <= "00";
+				usb_typ_1 <= "00";
+				hid_report_0 <= (others => '0');
+				has_payload_0 <= '0';
+				hid_report_1 <= (others => '0');
+				has_payload_1 <= '0';
+				game_active <= (others => '0');
 
 			elsif rising_edge(usbclk) then
-				if usb_full_report_0='1' then full_report_toggle(0) <= not full_report_toggle(0); end if;
-				if usb_full_report_1='1' then full_report_toggle(1) <= not full_report_toggle(1); end if;
+				if full_report='1' then
+					if report_port='0' then
+						full_report_toggle(0) <= not full_report_toggle(0);
+						usb_typ_0 <= report_type;
+						hid_report_0 <= raw_report;
+						has_payload_0 <= connected(0);
+						if report_type="11" then
+							game_active(0) <= connected(0);
+						end if;
+					else
+						full_report_toggle(1) <= not full_report_toggle(1);
+						usb_typ_1 <= report_type;
+						hid_report_1 <= raw_report;
+						has_payload_1 <= connected(1);
+						if report_type="11" then
+							game_active(1) <= connected(1);
+						end if;
+					end if;
+				end if;
 			end if;
 		end process;
 
@@ -1151,7 +1054,7 @@ begin
 			end if;
 		end process;
 
-		process (sysclk) begin
+		process (sysclk, reset_n) begin
 			if reset_n='0' then
 				hid_report_ready_1 <= '0';
 				usb_report_req(1) <= '0';
@@ -1188,10 +1091,14 @@ begin
 								usbtohost_0(31 downto 16) <= "00" & usb_game_0;
 								usbtohost_0(15 downto 3) <= (others => '0');
 								usbtohost_0(2 downto 0) <= hid_report_ready_0 & usb_typ_0;
-							when "01" =>
-								usbtohost_0 <= hid_report_0(31 downto 0);
-							when "10" =>
-								usbtohost_0 <= hid_report_0(63 downto 32);
+							when "01" | "10" =>
+								if has_payload_0='0' then
+									usbtohost_0 <= (others => '0');
+								elsif addr(3)='0' then
+									usbtohost_0 <= hid_report_0(31 downto 0);
+								else
+									usbtohost_0 <= hid_report_0(63 downto 32);
+								end if;
 							when others =>
 								null;
 						end case;
@@ -1220,10 +1127,14 @@ begin
 								usbtohost_1(31 downto 16) <= "00" & usb_game_1;
 								usbtohost_1(15 downto 3) <= (others => '0');
 								usbtohost_1(2 downto 0) <= hid_report_ready_1 & usb_typ_1;
-							when "01" =>
-								usbtohost_1 <= hid_report_1(31 downto 0);
-							when "10" =>
-								usbtohost_1 <= hid_report_1(63 downto 32);
+							when "01" | "10" =>
+								if has_payload_1='0' then
+									usbtohost_1 <= (others => '0');
+								elsif addr(3)='0' then
+									usbtohost_1 <= hid_report_1(31 downto 0);
+								else
+									usbtohost_1 <= hid_report_1(63 downto 32);
+								end if;
 							when others =>
 								null;
 						end case;
@@ -1262,14 +1173,13 @@ begin
 			 usb_game_1(1)
 		);
 
-		usb_joya_en <= '1' when usb_typ_0="11" else '0';
-		usb_joyb_en <= '1' when usb_typ_1="11" else '0';
+		usb_joya_en <= game_active(0) and connected(0);
+		usb_joyb_en <= game_active(1) and connected(1);
 
 		usb_game_0_combined <= '1' when usb_game_0(7 downto 4)="1111" else '0';
 		usb_game_1_combined <= '1' when usb_game_1(7 downto 4)="1111" else '0';
 
-		usb_connected(0) <= '1' when usb_typ_0 /= "00" else '0';
-		usb_connected(1) <= '1' when usb_typ_1 /= "00" else '0';
+		usb_connected <= connected;
 
 		usbreset <= usbreset_sync2;
 	end block;

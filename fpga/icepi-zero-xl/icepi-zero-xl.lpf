@@ -320,8 +320,6 @@ BLOCK PATH TO PORT "led[*]";
 
 BLOCK PATH FROM CELL "aux_spi_alt_i*";
 
-BLOCK PATH FROM CELL "virtual_top/mycfide/usbblock.u_usb_hid_host_0/typ[*]";
-BLOCK PATH FROM CELL "virtual_top/mycfide/usbblock.u_usb_hid_host_1/typ[*]";
 BLOCK PATH FROM CELL "virtual_top/mycfide/joystick_d*";
 
 BLOCK PATH FROM CELL "virtual_top/minimig/overclock*";
