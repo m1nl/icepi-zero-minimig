@@ -16,7 +16,7 @@ module hdmi_rtg_tb;
     always @(negedge vid) hdmi_rgb <= {r,g,b};
     reg pal=1,lf=1,interlace=0;reg [1:0] screen=0;
     hdmi #(.DVI_OUTPUT(1),.AUDIO_BIT_WIDTH(16),.RTG_REQUEST_LEAD(2)) encoder (
-        .clk_pixel(vid),.clk_pixel_x5(vid),.reset(video_reset),.rtg_en(ena),
+        .clk_pixel(vid),.clk_pixel_x5(vid),.reset(video_reset),.rtg_en(ena), .rtg_mode(1'b0),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),
         .rtg_pixel_request(scan_pixel),.rtg_frame_request(scan_frame),.rtg_line_prepare(scan_line),
         .pal_mode(pal),.long_frame(lf),.interlace(interlace),.screen_mode(screen),

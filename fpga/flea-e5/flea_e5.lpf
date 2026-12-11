@@ -297,6 +297,7 @@ MAXDELAY FROM CELL "virtual_top/DVI_*" TO CELL "genvideo.hdmi_inst/*" 34.96 NS;
 
 BLOCK PATH TO CELL "genvideo.audio_sync/*sync*";
 BLOCK PATH TO CELL "genvideo.clock_control/reset_sync*";
+BLOCK PATH TO CELL "genvideo.hdmi_inst/rtg_mode_sync[0]";
 BLOCK PATH TO CELL "genvideo.hdmi_inst/true_hdmi_output.packet_picker_inst/audio_sample_word_buffer*";
 BLOCK PATH TO CELL "genvideo.hdmi_inst/serializer/reset_x5_sync*";
 
@@ -356,6 +357,7 @@ MULTICYCLE FROM CELL "virtual_top/tg68k/addr[*]" TO CELL "virtual_top/sdram/cach
 MULTICYCLE FROM CELL "virtual_top/tg68k/ram_req*" TO CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" 3X ;
 
 MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/gen_rtg.rtg/*" 2X ;
+MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO ASIC "virtual_top/gen_rtg.rtg/clut_clut_0_0" PIN "*" CLKNET "clk_sys" 2X ;
 MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/tg68k/u_akiko/*" 2X ;
 MULTICYCLE FROM CELL "virtual_top/tg68k/pf68K_Kernel_inst/*" TO CELL "virtual_top/mycfide/amiga_buffer*" 2X ;
 

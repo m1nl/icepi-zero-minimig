@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build both drivers/ADFs and verify packaging, no-op rebuilds and DEBUG changes.
+"""Build the driver and ADF and verify packaging, no-op rebuilds and DEBUG changes.
 
 Unlike the simulated-core suite, this test rebuilds the normal output files.
 It finishes with DEBUG=0 artifacts and requires installed vasm and xdftool.
@@ -12,46 +12,40 @@ import subprocess
 import tempfile
 
 DRIVER = Path(__file__).resolve().parents[1]
-PROFILES = (
-    ("minimig.card", "minimig-rtg.adf", "MinimigRTG"),
-    ("minimig-720p.card", "minimig-rtg-720p.adf", "MinimigRTG720p"),
-)
-ARTIFACTS = ["rtgcheck", "minimig.card.lst", "minimig-720p.card.lst"]
-ARTIFACTS += [name for card, adf, _ in PROFILES for name in (card, adf)]
+CARD = "minimig.card"
+ADF = "minimig-rtg.adf"
+ARTIFACTS = [CARD, ADF, "rtgcheck", "minimig.card.lst"]
 
 
 def build(debug):
     subprocess.run(["make", "-C", str(DRIVER), "-j2", f"DEBUG={debug}"], check=True)
 
 
-def hashes():
-    return [hashlib.sha256((DRIVER / card).read_bytes()).hexdigest()
-            for card, _, _ in PROFILES]
+def card_hash():
+    return hashlib.sha256((DRIVER / CARD).read_bytes()).hexdigest()
 
 
-def check_images():
+def check_image():
     tool = shlex.split(os.environ.get("XDFTOOL", "xdftool"))
+    image = DRIVER / ADF
+    assert image.stat().st_size == 880 * 1024, image
+    assert image.read_bytes()[:4] == b"DOS\0", image
+    listing = subprocess.check_output(tool + ["-r", str(image), "list"], text=True)
+    assert listing.split()[0] == "MinimigRTG", listing
     with tempfile.TemporaryDirectory(prefix="rtg-adf-check-") as temporary:
-        for index, (card, adf, volume) in enumerate(PROFILES):
-            image = DRIVER / adf
-            assert image.stat().st_size == 880 * 1024, adf
-            assert image.read_bytes()[:4] == b"DOS\0", adf
-            listing = subprocess.check_output(tool + ["-r", str(image), "list"], text=True)
-            assert listing.split()[0] == volume, listing
-            for disk_path, source in (("Libs/Picasso96/minimig.card", card),
-                                      ("rtgcheck", "rtgcheck"), ("README", "README")):
-                extracted = Path(temporary) / f"{index}-{source}"
-                subprocess.run(tool + ["-r", str(image), "read", disk_path, str(extracted)],
-                               check=True)
-                assert extracted.read_bytes() == (DRIVER / source).read_bytes(), disk_path
-    print("PASS: distinct OFS volumes contain their correct driver, diagnostic and README", flush=True)
+        for disk_path, source in (("Libs/Picasso96/minimig.card", CARD),
+                                  ("rtgcheck", "rtgcheck"), ("README", "README")):
+            extracted = Path(temporary) / source
+            subprocess.run(tool + ["-r", str(image), "read", disk_path, str(extracted)],
+                           check=True)
+            assert extracted.read_bytes() == (DRIVER / source).read_bytes(), disk_path
+    print("PASS: OFS image contains the unified driver, diagnostic and README", flush=True)
 
 
 def main():
     build(0)
-    normal = hashes()
-    assert normal[0] != normal[1], "Raster profiles produced identical drivers"
-    check_images()
+    normal = card_hash()
+    check_image()
     timestamps = [(DRIVER / name).stat().st_mtime_ns for name in ARTIFACTS]
     build(0)
     assert timestamps == [(DRIVER / name).stat().st_mtime_ns for name in ARTIFACTS], \
@@ -59,13 +53,13 @@ def main():
     print("PASS: unchanged builds preserve all output timestamps", flush=True)
     try:
         build(1)
-        assert all(a != b for a, b in zip(normal, hashes())), "DEBUG missed a profile"
-        check_images()
+        assert card_hash() != normal, "DEBUG did not change the driver"
+        check_image()
     finally:
         build(0)
-    assert hashes() == normal, "DEBUG=0 did not restore both release drivers"
-    check_images()
-    print("PASS: DEBUG changes rebuild both profiles/ADFs; release outputs restored", flush=True)
+    assert card_hash() == normal, "DEBUG=0 did not restore the release driver"
+    check_image()
+    print("PASS: DEBUG changes rebuild the driver and ADF; release outputs restored", flush=True)
 
 
 if __name__ == "__main__":

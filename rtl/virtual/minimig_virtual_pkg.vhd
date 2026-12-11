@@ -44,6 +44,7 @@ package minimig_virtual_pkg is
 		RESET_N		:   in STD_LOGIC;
 
 		RTG_ENABLE	: out std_logic;
+		RTG_MODE	: out std_logic;
 		RTG_ACTIVE	: in std_logic;
 		RTG_VIDEO_RESET	: in std_logic;
 		RTG_RGB		: out std_logic_vector(23 downto 0);

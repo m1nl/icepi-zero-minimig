@@ -98,6 +98,7 @@ set_max_delay 34.96 -from [get_cells {virtual_top.DVI_*}] -to [get_cells {genvid
 
 set_false_path -to [get_cells {genvideo.audio_sync.*sync*}]
 set_false_path -to [get_cells {genvideo.clock_control.reset_sync*}]
+set_false_path -to [get_cells {genvideo.hdmi_inst.rtg_mode_sync[0]}]
 set_false_path -to [get_cells {genvideo.hdmi_inst.true_hdmi_output.packet_picker_inst.audio_sample_word_buffer*}]
 set_false_path -to [get_cells {genvideo.hdmi_inst.serializer.reset_x5_sync*}]
 

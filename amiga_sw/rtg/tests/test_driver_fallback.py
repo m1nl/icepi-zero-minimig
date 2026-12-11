@@ -6,6 +6,7 @@ An existing GHDL-generated TG68K netlist can be reused with --cpu-netlist.
 This verifies callback behavior, not Picasso96Mode's own code or SDRAM timing.
 """
 import argparse
+from itertools import product
 import os
 from pathlib import Path
 import tempfile
@@ -18,7 +19,8 @@ DRIVER = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cpu-netlist', type=Path)
-    parser.add_argument('--rtg-720p', action='store_true')
+    parser.add_argument('--profile', choices=('all', '1024x768', '1280x720'), default='all')
+    parser.add_argument('--rtg-720p', dest='profile', action='store_const', const='1280x720')
     parser.add_argument('--vasm', default=os.environ.get(
         'VASM', str(Path(os.environ.get('VBCC', Path.home() / 'vbcc')) / 'bin/vasmm68k_mot')))
     parser.add_argument('--inc-asm', type=Path, default=DRIVER / '.deps/NDK_3.9/Include/include_i')
@@ -26,64 +28,49 @@ def main():
     parser.add_argument('--p96-public', type=Path, default=DRIVER / '.deps/Picasso96Develop/Include')
     args = parser.parse_args()
     source = (DRIVER / 'minimig.card.asm').read_text()
-    # Expectations are independent of the assembly tables.
-    width, height, ht, vt, pc, hs, hsz, vs, vsz = (
-        (1280, 720, 1650, 750, 74250000, 110, 40, 5, 5) if args.rtg_720p else
-        (1024, 768, 1344, 806, 66000000, 24, 136, 3, 6))
-    widths = tuple(width // (factor * 16) * 16 for factor in (1, 2, 3, 4))
-    heights = tuple(height // (factor * 16) * 16 for factor in (1, 2, 3))
-    htotals = tuple((ht + factor - 1) // factor for factor in (1, 2, 3, 4))
-    vtotals = tuple((vt + factor - 1) // factor for factor in (1, 2, 3))
-    hstarts = tuple((hs + ((width-widths[factor-1]*factor)//32*16 if factor>=3 else 0)
-                     + factor-1)//factor for factor in (1, 2, 3, 4))
-    vstarts = tuple((vs+factor-1)//factor for factor in (1, 2, 3))
-    hsizes = tuple(hsz//factor for factor in (1, 2, 3, 4))
-    vsizes = tuple((vsz+factor-1)//factor for factor in (1, 2, 3))
-    clocks = tuple((pc*h*v + ht*vt//2)//(ht*vt) for v in vtotals for h in htotals)
-    dimensions = [(w, h) for w in widths for h in heights]
-    dimensions += [
-        (320, 240), (1280, 360), (1280, 352), (16, 16), (319, 192), (320, 191), (320, 192), (800, 600), (960, 384), (640, 480), (1, 1),
-        (widths[2]-1, heights[2]-1), (widths[2]+1, heights[2]+1),
-        (widths[1]-1, heights[1]-1), (widths[1]+1, heights[1]+1),
-        (widths[0], 1), (1, heights[0]),
-        (0, heights[0]), (widths[0], 0), (0, 0),
-        (widths[0]+1, heights[0]), (widths[0], heights[0]+1),
-        (65535, 65535),
+    # Exercise the same source sizes under each fixed monitor profile.
+    dimensions = [
+        (1024, 768), (1280, 720), (512, 384), (640, 360), (320, 240), (320, 192),
+        (336, 256), (416, 240), (640, 480), (960, 540), (800, 600), (640, 400),
+        (1024, 721), (1025, 720), (1024, 720), (1025, 721), (1280, 721),
+        (1280, 360), (1280, 352), (320, 256), (337, 257), (513, 385),
+        (320, 208), (319, 192), (320, 191), (1, 1), (1024, 0), (0, 768),
+        (0, 0), (1281, 720), (1024, 769), (65535, 65535),
+        (479, 320), (480, 320), (481, 320), (416, 272), (417, 272),
+        (1280, 240), (1280, 368), (644, 359), (641, 352),
+        (16, 16), (15, 16), (16, 15), (16, 720), (341, 256), (342, 256),
+        (426, 240), (427, 240), (640, 361), (320, 200), (640, 256),
     ]
-    cases = []
-    for w, h in dimensions:
-        if w < 320 or h < 192 or w > widths[0] or h > heights[0]:
-            hx, vy = 0, 0
-        else:
-            hx = max(factor for factor in (1, 2, 3, 4) if (w & ~15)*factor <= width)
-            vy = max(factor for factor in (1, 2, 3) if (h & ~15)*factor <= height)
-        cases.append((w, h, hx, vy))
+    profiles = ('1024x768', '1280x720') if args.profile == 'all' else (args.profile,)
     records = []
-    for w, h, hx, vy in cases:
-        if hx:
-            index = hx - 1 + 4 * (vy - 1)
-            encoding = hx - 1 + 4 * (vy - 1)
-            canvas_w = widths[hx - 1]
-            canvas_h = heights[vy - 1]
-            ht = htotals[hx - 1]
-            vt = vtotals[vy - 1]
-            hs = hstarts[hx - 1] + canvas_w - w
-            vs = vstarts[vy - 1] + canvas_h - h
-            hb, vb = ht - w, vt - h
-        else:
-            encoding, index = 65535, 0
-            ht, vt = htotals[0], vtotals[0]
-            hb, vb = ht - widths[0], vt - heights[0]
-            hs, vs = hstarts[0], vstarts[0]
-        sw, sh = w & ~15, h & ~15
-        left = (width-sw*hx)//32 if hx else 0
-        top = (height-sh*vy)//32 if vy else 0
+    for profile, (w, h) in product(profiles, dimensions):
+        wide = profile == '1280x720'
+        width, height, physical_ht, physical_vt, hporch, hsync, vporch, vsync = (
+            (1280, 720, 1650, 750, 110, 40, 5, 5) if wide else
+            (1024, 768, 1344, 806, 24, 136, 3, 6))
+        valid = 16 <= w <= width and 16 <= h <= height
+        factor = min(3, width // w, height // h) if valid else 1
+        sw = w & ~15
+        sh = h & (~7 if factor == 2 else ~15)
+        encoding = 5 * (factor - 1) if valid else 65535
+        index = factor - 1
+        ht = (physical_ht + factor - 1)//factor
+        vt = (physical_vt + factor - 1)//factor
+        canvas_w = width // factor
+        canvas_h = height // factor
+        left = (width - sw*factor)//32 if valid else 0
+        top = (height - sh*factor)//32 if valid else 0
+        logical_w, logical_h = (w, h) if valid else (width, height)
+        hs = (hporch + factor - 1)//factor + canvas_w - logical_w
+        vs = (vporch + factor - 1)//factor + canvas_h - logical_h
+        physical_pixels = physical_ht * physical_vt
+        clock = (66000000*ht*vt + physical_pixels//2)//physical_pixels
         records.append(f'    dc.w {w},{h},{encoding},{index}\n'
-                       f'    dc.l {clocks[index]}\n'
-                       f'    dc.w {ht},{vt},{hb},{vb},{hs},{vs}\n'
-                       f'    dc.w {hsizes[hx-1] if hx else hsizes[0]},'
-                       f'{vsizes[vy-1] if vy else vsizes[0]}\n'
-                       f'    dc.w {left},{left+sw*hx//16},{top},{top+sh*vy//16},{sw}\n')
+                       f'    dc.l {clock}\n'
+                       f'    dc.w {ht},{vt},{ht-logical_w},{vt-logical_h},{hs},{vs}\n'
+                       f'    dc.w {hsync//factor},{(vsync+factor-1)//factor}\n'
+                       f'    dc.w {left},{left+sw*factor//16},{top},{top+sh*factor//16},{sw}\n'
+                       f'    dc.w {2 if wide else 0}\n')
     rom = '''    machine 68020
     include libraries/Picasso96.i
     include boardinfo.i
@@ -93,6 +80,7 @@ CardData_VRepeat = gbi_CardData+28
 CardData_VOrigin = gbi_CardData+30
 CardData_VStop = gbi_CardData+32
 CardData_SourceWidth = gbi_CardData+34
+CardData_RasterBits = gbi_CardData+36
 RTG_DISPLAY_SWITCH = $10
 RTG_REPEAT = $14
 RTG_STRIDE = $16
@@ -114,7 +102,29 @@ start:
     lea cases(pc),a3
     move.l #$b80100,gbi_RegisterBase(a0)
     move.l #$800000,gbi_MemoryBase(a0)
+    lea wide_tooltypes(pc),a1
+    bsr FindRaster
+    cmpi.w #2,CardData_RasterBits(a0)
+    bne fail
+    lea default_tooltypes(pc),a1
+    bsr FindRaster
+    tst.w CardData_RasterBits(a0)
+    bne fail
 '''
+    rom += """    move.w #16,CardData_SourceWidth(a0)
+    move.w #1,CardData_VRepeat(a0)
+    clr.w CardData_VOrigin(a0)
+    move.w #128,CardData_VStop(a0)
+    moveq #1,d0
+    bsr SetSplitPosition
+    cmpi.w #$7ff,$b80112
+    bne fail
+    moveq #32,d0
+    bsr SetSplitPosition
+    cmpi.w #32,$b80112
+    bne fail
+    move.w #512,CardData_SourceWidth(a0)
+"""
     for factor in (1, 2, 3):
         last = 15
         rom += f'''    move.w #{factor},CardData_VRepeat(a0)
@@ -133,8 +143,14 @@ start:
     cmpi.w #$7ff,$b80112
     bne fail
 '''
-    rom += f'    move.w #{len(cases)-1},d4\n'
+    rom += '    move.w #CASE_COUNT-1,d4\n'
     rom += '''case_loop:
+    lea default_tooltypes(pc),a1
+    tst.w 38(a3)
+    beq .profile_ready
+    lea wide_tooltypes(pc),a1
+.profile_ready:
+    bsr FindRaster
     moveq #0,d6
 format_loop:
     moveq #RGBFB_CLUT,d7
@@ -185,13 +201,22 @@ format_loop:
     bsr GetPixelClock
     cmp.l 8(a3),d0
     bne fail
+    move.w gbi_MoniSwitch(a0),d2
     moveq #0,d0
     bsr SetGC
-    moveq #1,d0
-    bsr SetSwitch
     cmpi.w #$ffff,4(a3)
     beq .invalid
     cmpi.w #1,CardData_ModeValid(a0)
+    bne fail
+    ; SetGC alone must apply the selected raster while preserving enable.
+    or.w 38(a3),d2
+    cmp.w $1210,d2
+    bne fail
+    moveq #1,d0
+    bsr SetSwitch
+    move.w 38(a3),d2
+    ori.w #1,d2
+    cmp.w $1210,d2
     bne fail
     move.w $b80110,d0
     cmpi.w #1,d0
@@ -282,10 +307,21 @@ format_loop:
     lsr.w #4,d3
     cmp.w $1216,d3
     bne fail
+    ; Exercise a native round trip and leave RTG enabled for the next SetGC.
     moveq #0,d0
+    bsr SetSwitch
+    move.w 38(a3),d2
+    cmp.w $1210,d2
+    bne fail
+    moveq #1,d0
     bsr SetSwitch
     bra .next
 .invalid:
+    moveq #1,d0
+    bsr SetSwitch
+    move.w 38(a3),d2
+    cmp.w $1210,d2
+    bne fail
     tst.w CardData_ModeValid(a0)
     bne fail
     move.w $b80110,d0
@@ -295,7 +331,7 @@ format_loop:
     addq.w #1,d6
     cmpi.w #3,d6
     bne format_loop
-    adda.w #38,a3
+    adda.w #40,a3
     dbra d4,case_loop
     move.w #$600d,$1000
 loop:
@@ -303,31 +339,45 @@ loop:
 fail:
     move.w #$dead,$1000
     bra fail
+wide_tooltypes:
+    dc.l memory_tooltype,wide_tooltype,0
+default_tooltypes:
+    dc.l memory_tooltype,0
+memory_tooltype:
+    dc.b "VIDEOMEMORY=4",0
+wide_tooltype:
+    dc.b "rtg720p",0
+    even
 cases:
 '''
     # RAM mirrors accepted MMIO writes; production configuration is write-only.
     for offset in ('12', '14', '16', '18', '1a', '1c', '1e', '20'):
         rom = rom.replace('$b801' + offset, '$12' + offset)
-    rom += ''.join(records)
-    rom += source[source.index('; Build-time physical raster.'):source.index('; Define RTG_DEBUG')]
-    rom += source[source.index('SetSwitch:'):source.index('SetGC:')]
-    rom += source[source.index('SetGC:'):source.index('CalculateMemory:')]
-    rom += source[source.index('ResolvePixelClock:'):source.index('SetInterrupt:')]
-    rom += source[source.index('SetSplitPosition:'):source.index('ProgEnd:')]
+    callbacks = [
+        source[source.index('; The two HDMI rasters'):source.index('; Define RTG_DEBUG')],
+        source[source.index('FindRaster:'):source.index('InitCard:')],
+        source[source.index('SetSwitch:'):source.index('SetGC:')],
+        source[source.index('SetGC:'):source.index('CalculateMemory:')],
+        source[source.index('ResolvePixelClock:'):source.index('SetInterrupt:')],
+        source[source.index('SetSplitPosition:'):source.index('ProgEnd:')],
+    ]
     with tempfile.TemporaryDirectory(prefix='rtg-driver-fallback-') as name:
         folder = Path(name)
         asm = folder / 'rom.asm'
-        asm.write_text(rom)
-        binary = assemble_rom(asm, folder, args.vasm, (
-            *(['-DRTG_720P=1'] if args.rtg_720p else []),
-            '-I', str(args.inc_asm.resolve()) + '/',
-            '-I', str(args.p96_private.resolve()) + '/',
-            '-I', str(args.p96_public.resolve()) + '/'))
-        if binary.stat().st_size >= 0x1000:
-            raise RuntimeError('ROM overlaps test status/BoardInfo RAM')
         cpu = args.cpu_netlist.resolve() if args.cpu_netlist else build_cpu(folder)
-        run_rom(binary, folder, cpu, driver=True)
-        print(f'PASS: {len(cases)} mode cases, three formats, clocks, timing, '
+        # Keep each ROM below the status and BoardInfo RAM addresses.
+        for start in range(0, len(records), 24):
+            batch = records[start:start+24]
+            asm.write_text(rom.replace('CASE_COUNT', str(len(batch))) +
+                           ''.join(batch + callbacks))
+            binary = assemble_rom(asm, folder, args.vasm, (
+                '-I', str(args.inc_asm.resolve()) + '/',
+                '-I', str(args.p96_private.resolve()) + '/',
+                '-I', str(args.p96_public.resolve()) + '/'))
+            if binary.stat().st_size >= 0x1000:
+                raise RuntimeError('ROM overlaps test status/BoardInfo RAM')
+            run_rom(binary, folder, cpu, driver=True)
+        print(f'PASS: {len(records)} mode cases, three formats, clocks, timing, '
               'viewport bounds, source fetch length, RTG switch, stride and split bounds', flush=True)
 
 

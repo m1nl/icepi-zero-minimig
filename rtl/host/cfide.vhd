@@ -1003,7 +1003,7 @@ begin
 			rom_b_addr => std_logic_vector(upload_count(10 downto 0)),
 			rom_b_din => d(7 downto 0),
 			rom_b_dout => open,
-			rom_b_en => upload_write,
+			rom_b_en => '1',
 			rom_b_we => upload_write,
 			rom_b_clk => sysclk
 		);

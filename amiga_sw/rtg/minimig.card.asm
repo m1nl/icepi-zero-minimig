@@ -37,11 +37,12 @@ CardData_VRepeat = gbi_CardData+28
 CardData_VOrigin = gbi_CardData+30
 CardData_VStop = gbi_CardData+32
 CardData_SourceWidth = gbi_CardData+34
+CardData_RasterBits = gbi_CardData+36
 
 ; HDMI-timed RTG registers, relative to $B80100.
 RTG_STATUS = $0c       ; read: blank, pending, enabled, active (bits 0..3)
 RTG_IRQ_CONTROL = $0c  ; write: enable bit0, acknowledge bit1 (W1C)
-RTG_DISPLAY_SWITCH = $10 ; read/write bit0: 0 native, 1 RTG
+RTG_DISPLAY_SWITCH = $10 ; bit0: RTG enable, write-only bit1: 720p
 RTG_SPLIT_ROW = $12    ; first secondary-framebuffer row, $7ff disables
 RTG_REPEAT = $14       ; [1:0] horizontal, [3:2] vertical, encoded factor-1
 RTG_STRIDE = $16       ; explicit source stride in 16-byte bursts
@@ -52,45 +53,19 @@ RTG_VIEW_VSTOP = $1e
 RTG_ROW_BURSTS = $20   ; visible source row length in 16-byte bursts
 
 
-; Build-time physical raster. Define RTG_720P for 1280x720; default is
-; 1024x768. HDMI, RTG scanout, the board PLL and constraints must match.
-; The driver describes these timings to P96; it cannot program the PLL.
-	IFD	RTG_720P
-RTG_WIDTH EQU 1280
-RTG_HEIGHT EQU 720
-RTG_HTOTAL EQU 1650
-RTG_VTOTAL EQU 750
-RTG_PIXEL_CLOCK EQU 74250000
-RTG_HSTART EQU 110
-RTG_HSIZE EQU 40
-RTG_VSTART EQU 5
-RTG_VSIZE EQU 5
-	ELSE
-RTG_WIDTH EQU 1024
-RTG_HEIGHT EQU 768
-RTG_HTOTAL EQU 1344
-RTG_VTOTAL EQU 806
-RTG_PIXEL_CLOCK EQU 66000000
-RTG_HSTART EQU 24
-RTG_HSIZE EQU 136
-RTG_VSTART EQU 3
-RTG_VSIZE EQU 6
-	ENDC
+; The two HDMI rasters share a 66 MHz physical pixel clock.
+RTG_1024_WIDTH EQU 1024
+RTG_1024_HEIGHT EQU 768
+RTG_720_WIDTH EQU 1280
+RTG_720_HEIGHT EQU 720
 
-; Keep a sensible minimum so each indexed row meets the fixed FIFO prefill
-; target after ModeRepeat selects the largest fitting horizontal factor.
-RTG_MIN_WIDTH EQU 320
-RTG_MIN_HEIGHT EQU 192
-
-RTG_HALF_WIDTH EQU RTG_WIDTH/2
-; Logical canvases are aligned down to 16 source pixels. The driver owns
-; these limits; RTG hardware only follows its programmed viewport and pitch.
-RTG_THIRD_WIDTH EQU (RTG_WIDTH/48)*16
-RTG_QUARTER_WIDTH EQU (RTG_WIDTH/64)*16
-RTG_HALF_HEIGHT EQU (RTG_HEIGHT/32)*16
-RTG_THIRD_HEIGHT EQU (RTG_HEIGHT/48)*16
-RTG_THIRD_BORDER EQU ((RTG_WIDTH-RTG_THIRD_WIDTH*3)/32)*16
-RTG_QUARTER_BORDER EQU ((RTG_WIDTH-RTG_QUARTER_WIDTH*4)/32)*16
+; A row must contain at least one complete indexed burst.
+RTG_RASTER_CLOCKS EQU 3
+Raster_Width EQU 0
+Raster_Height EQU 2
+Raster_Clocks EQU 4
+Raster_H EQU Raster_Clocks+4*RTG_RASTER_CLOCKS
+Raster_V EQU Raster_H+8*RTG_RASTER_CLOCKS
 
 ; Define RTG_DEBUG at assembly time to include serial logging.
 	; Write to serial console
@@ -193,7 +168,7 @@ MinimigCard:
 	dc.b	'minimig.card',0,0
 	dc.b	'$VER: '
 IDString:
-	dc.b	'minimig.card 1.15 (19.10.2026)',0
+	dc.b	'minimig.card 1.17 (11.12.2026)',0
 	dc.b	0
 expansionLibName:
 	dc.b	'expansion.library',0
@@ -218,7 +193,7 @@ DataTable:
 	INITLONG	LN_NAME,MinimigCard
 	INITBYTE	LIB_FLAGS,LIBF_SUMUSED|LIBF_CHANGED
 	INITWORD	LIB_VERSION,1
-	INITWORD	LIB_REVISION,15
+	INITWORD	LIB_REVISION,17
 	INITLONG	LIB_IDSTRING,IDString
 	INITLONG	card_Name,CardName
 	dc.w		0,0
@@ -426,6 +401,39 @@ GetVideoMemory:
 
 	even
 
+FindRaster:
+; a1: monitor tooltype list; a0: BoardInfo. RTG720P selects the wide raster for the entire session.
+	movem.l a1-a3,-(sp)
+	clr.w CardData_RasterBits(a0)
+.next:
+	move.l (a1)+,d0
+	beq.s .done
+	movea.l d0,a2
+	lea .tooltype(pc),a3
+.match:
+	move.b (a2)+,d0
+	beq.s .end_string
+	; Case-fold letters only; leave numeric characters unchanged.
+	cmpi.b #'a',d0
+	bcs.s .compare
+	cmpi.b #'z',d0
+	bhi.s .compare
+	andi.b #$df,d0
+.compare:
+	cmp.b (a3)+,d0
+	beq.s .match
+	bra.s .next
+.end_string:
+	tst.b (a3)
+	bne.s .next
+	move.w #2,CardData_RasterBits(a0)
+.done:
+	movem.l (sp)+,a1-a3
+	rts
+.tooltype:
+	dc.b "RTG720P",0
+	even
+
 ;------------------------------------------------------------------------------
 InitCard:
 ;------------------------------------------------------------------------------
@@ -433,6 +441,7 @@ InitCard:
 
 	movem.l a2/a5/a6,-(sp)
 
+	bsr FindRaster
 	bsr GetVideoMemory
 
 	movea.l a0,a2
@@ -526,9 +535,14 @@ InitCard:
 
 	move.l	#113440000,gbi_MemoryClock(a2)
 
+	movea.l a2,a0
+	bsr SelectedRaster
+	movea.l a2,a1
+	movea.l a0,a2
+	moveq	#RTG_RASTER_CLOCKS,d0
 	move.l	#0,(gbi_PixelClockCount+0,a2)
-	move.l	#12,(gbi_PixelClockCount+4,a2)
-	move.l	#12,(gbi_PixelClockCount+8,a2)
+	move.l	d0,(gbi_PixelClockCount+4,a2)
+	move.l	d0,(gbi_PixelClockCount+8,a2)
 	move.l	#0,(gbi_PixelClockCount+12,a2)
 	move.l	#0,(gbi_PixelClockCount+16,a2)
 ;- Planar
@@ -550,12 +564,11 @@ InitCard:
 
 	move.w	#0,(gbi_MaxHorResolution+0,a2)
 	move.w	#0,(gbi_MaxVerResolution+0,a2)
-; Resolution limits follow the selected build-time raster. Keep the
-; raster constants, RepeatClocks and FPGA timing consistent when adding profiles.
-	move.w	#RTG_WIDTH,(gbi_MaxHorResolution+2,a2)
-	move.w	#RTG_HEIGHT,(gbi_MaxVerResolution+2,a2)
-	move.w	#RTG_WIDTH,(gbi_MaxHorResolution+4,a2)
-	move.w	#RTG_HEIGHT,(gbi_MaxVerResolution+4,a2)
+; Advertise only the selected profile.
+	move.w	Raster_Width(a1),(gbi_MaxHorResolution+2,a2)
+	move.w	Raster_Height(a1),(gbi_MaxVerResolution+2,a2)
+	move.w	Raster_Width(a1),(gbi_MaxHorResolution+4,a2)
+	move.w	Raster_Height(a1),(gbi_MaxVerResolution+4,a2)
 	move.w	#0,(gbi_MaxHorResolution+6,a2)
 	move.w	#0,(gbi_MaxVerResolution+6,a2)
 	move.w	#0,(gbi_MaxHorResolution+8,a2)
@@ -569,7 +582,7 @@ InitCard:
 	clr.w   CardData_SourceWidth(a2)
 	movea.l gbi_RegisterBase(a2),a1
 	clr.w   gbi_MoniSwitch(a2)
-	clr.w   RTG_DISPLAY_SWITCH(a1) ; native until explicitly selected
+	move.w  CardData_RasterBits(a2),RTG_DISPLAY_SWITCH(a1) ; native until explicitly selected
 	clr.w   RTG_REPEAT(a1)
 	clr.w   RTG_STRIDE(a1)
 	move.w  #$7ff,RTG_SPLIT_ROW(a1)
@@ -610,6 +623,7 @@ SetSwitch:
 	moveq #0,d0
 .valid_mode:
 	move.w d0,gbi_MoniSwitch(a0)
+	or.w CardData_RasterBits(a0),d0
 	movea.l gbi_RegisterBase(a0),a1
 	move.w d0,RTG_DISPLAY_SWITCH(a1)
 	move.w d1,d0
@@ -647,10 +661,10 @@ SetDAC:
 ;------------------------------------------------------------------------------
 SetGC:
 ; a0: BoardInfo, a1: ModeInfo, d0: border, d7: RGB format.
-; Physical HDMI timing stays fixed. Geometry is prepared here, not in scanout.
+; Program the viewport before requesting the raster for the next frame.
 	move.l a1,gbi_ModeInfo(a0)
 	move.w d0,gbi_Border(a0)
-	movem.l d1-d4/a1,-(sp)
+	movem.l d1-d4/a1-a2,-(sp)
 	bsr ModeRepeat
 	movea.l gbi_RegisterBase(a0),a1
 	clr.w CardData_ModeValid(a0)
@@ -658,10 +672,7 @@ SetGC:
 	bmi .invalid
 	move.w #1,CardData_ModeValid(a0)
 	move.w d0,RTG_REPEAT(a1)
-	move.w d0,d4
-	andi.w #3,d4
-	addq.w #1,d4
-	lsr.w #2,d0
+	move.w d1,d0
 	addq.w #1,d0
 	move.w d0,CardData_VRepeat(a0)
 
@@ -670,23 +681,30 @@ SetGC:
 	move.w gmi_Width(a1),d2
 	andi.w #$fff0,d2
 	move.w d2,CardData_SourceWidth(a0)
-	mulu.w d4,d2
+	mulu.w d0,d2
 	moveq #0,d3
 	move.w gmi_Height(a1),d3
+	; At 2x, eight source lines fill a complete 16-line viewport block.
+	cmpi.w #2,d0
+	bne.s .align16
+	andi.w #$fff8,d3
+	bra.s .aligned
+.align16:
 	andi.w #$fff0,d3
+.aligned:
 	mulu.w d0,d3
 	movea.l gbi_RegisterBase(a0),a1
 
 ; Center to the nearest lower 16-pixel boundary. Any unmatched border block
 ; stays at the right/bottom. Source cropping never changes the bitmap stride.
-	move.w #RTG_WIDTH,d4
+	move.w Raster_Width(a2),d4
 	sub.w d2,d4
 	lsr.w #5,d4
 	move.w d4,RTG_VIEW_HSTART(a1)
 	lsr.w #4,d2
 	add.w d4,d2
 	move.w d2,RTG_VIEW_HSTOP(a1)
-	move.w #RTG_HEIGHT,d4
+	move.w Raster_Height(a2),d4
 	sub.w d3,d4
 	lsr.w #5,d4
 	move.w d4,RTG_VIEW_VSTART(a1)
@@ -708,12 +726,16 @@ SetGC:
 	move.w d0,RTG_STRIDE(a1)
 	move.w gbi_YSplit(a0),d0
 	bsr SetSplitPosition
+	; Preserve the selected profile across display switches.
+	move.w gbi_MoniSwitch(a0),d0
+	or.w CardData_RasterBits(a0),d0
+	move.w d0,RTG_DISPLAY_SWITCH(a1)
 	bra.s .done
 .invalid:
-	clr.w RTG_DISPLAY_SWITCH(a1)
+	move.w CardData_RasterBits(a0),RTG_DISPLAY_SWITCH(a1)
 	clr.w gbi_MoniSwitch(a0)
 .done:
-	movem.l (sp)+,d1-d4/a1
+	movem.l (sp)+,d1-d4/a1-a2
 	rts
 
 ; Source width is independent of pitch and output repetition. SetDAC may run
@@ -729,45 +751,44 @@ ProgramRowLength:
 	move.w d0,RTG_ROW_BURSTS(a1)
 	rts
 
-; a1: ModeInfo. Return d0=repeat encoding, d1=logical clock index, or d0=-1.
-; All visible source dimensions are rounded down to 16 pixels. This lets the
-; core omit low coordinate bits; nonaligned modes retain their full byte pitch.
+; a0: BoardInfo. Return the monitor's fixed raster descriptor in a2.
+SelectedRaster:
+	lea Raster1024(pc),a2
+	tst.w CardData_RasterBits(a0)
+	beq.s .done
+	lea Raster720(pc),a2
+.done:
+	rts
+
+; d1 is the clock index (factor minus one). The same factor drives both axes.
 ModeRepeat:
 	movem.l d2/d3,-(sp)
-	moveq #0,d0
-	moveq #0,d1
-	moveq #0,d2
-	moveq #0,d3
+	bsr SelectedRaster
 	move.w gmi_Width(a1),d2
 	move.w gmi_Height(a1),d3
-	cmpi.w #RTG_WIDTH,d2
-	bhi.s .invalid
-	cmpi.w #RTG_HEIGHT,d3
-	bhi.s .invalid
-	andi.w #$fff0,d2
-	cmpi.w #RTG_MIN_WIDTH,d2
+	cmpi.w #16,d2
 	bcs.s .invalid
-	andi.w #$fff0,d3
-	cmpi.w #RTG_MIN_HEIGHT,d3
+	cmpi.w #16,d3
 	bcs.s .invalid
-	cmpi.w #RTG_HALF_WIDTH,d2
-	bhi.s .height
-	moveq #1,d0
-	cmpi.w #RTG_THIRD_WIDTH,d2
-	bhi.s .height
-	moveq #2,d0
-	cmpi.w #RTG_QUARTER_WIDTH,d2
-	bhi.s .height
-	moveq #3,d0
-.height:
-	cmpi.w #RTG_HALF_HEIGHT,d3
+	cmp.w Raster_Width(a2),d2
+	bhi.s .invalid
+	cmp.w Raster_Height(a2),d3
+	bhi.s .invalid
+	moveq #0,d1
+	cmp.w Raster_H+8(a2),d2
 	bhi.s .done
-	ori.w #4,d0
-	cmpi.w #RTG_THIRD_HEIGHT,d3
+	cmp.w Raster_V+8(a2),d3
 	bhi.s .done
-	addi.w #4,d0
+	moveq #1,d1
+	cmp.w Raster_H+16(a2),d2
+	bhi.s .done
+	cmp.w Raster_V+16(a2),d3
+	bhi.s .done
+	moveq #2,d1
 .done:
-	move.w d0,d1
+	move.l d1,d0
+	lsl.w #2,d0
+	or.w d1,d0
 	bra.s .return
 .invalid:
 	moveq #-1,d0
@@ -991,54 +1012,47 @@ SetClock:
 
 ;------------------------------------------------------------------------------
 ResolvePixelClock:
-; Logical clocks describe scaled modes; the physical clock is fixed per build.
-; a1: ModeInfo. Always return a nonzero clock, including editor placeholders.
-	movem.l d1/d2,-(sp)
+; Logical clocks describe the selected raster and repetition.
+; a0: BoardInfo, a1: ModeInfo. Supply default timing for editor placeholders.
+	movem.l d1-d4/a2-a3,-(sp)
 	bsr ModeRepeat
+	move.w gmi_Width(a1),d2
+	move.w gmi_Height(a1),d3
 	tst.l d0
-	bmi .invalid
-	move.l RepeatClocks(pc,d1.l*4),gmi_PixelClock(a1)
+	bpl.s .timing
+	moveq #0,d0
+	moveq #0,d1
+	move.w Raster_Width(a2),d2
+	move.w Raster_Height(a2),d3
+.timing:
+	move.l Raster_Clocks(a2,d1.l*4),gmi_PixelClock(a1)
 	clr.w gmi_Clock(a1)
 	move.b d1,gmi_Clock(a1)
-	andi.w #3,d0
-	move.w RepeatHTotal(pc,d0.w*2),d2
-	move.w d2,gmi_HorTotal(a1)
-	sub.w gmi_Width(a1),d2
-	move.w d2,gmi_HorBlankSize(a1)
-	move.w RepeatCanvasWidth(pc,d0.w*2),d2
-	sub.w gmi_Width(a1),d2
-	add.w RepeatHStart(pc,d0.w*2),d2
-	move.w d2,gmi_HorSyncStart(a1)
-	move.w RepeatHSize(pc,d0.w*2),gmi_HorSyncSize(a1)
-	move.w d1,d0
-	lsr.w #2,d0
-	move.w RepeatVTotal(pc,d0.w*2),d2
-	move.w d2,gmi_VerTotal(a1)
-	sub.w gmi_Height(a1),d2
-	move.w d2,gmi_VerBlankSize(a1)
-	move.w RepeatCanvasHeight(pc,d0.w*2),d2
-	sub.w gmi_Height(a1),d2
-	add.w RepeatVStart(pc,d0.w*2),d2
-	move.w d2,gmi_VerSyncStart(a1)
-	move.w RepeatVSize(pc,d0.w*2),gmi_VerSyncSize(a1)
+
+	lea Raster_H(a2,d1.w*8),a3
+	lea Raster_V(a2,d1.w*8),a2
+
+	move.w 2(a3),d0
+	move.w d0,gmi_HorTotal(a1)
+	sub.w d2,d0
+	move.w d0,gmi_HorBlankSize(a1)
+	move.w (a3),d0
+	sub.w d2,d0
+	add.w 4(a3),d0
+	move.w d0,gmi_HorSyncStart(a1)
+	move.w 6(a3),gmi_HorSyncSize(a1)
+
+	move.w 2(a2),d0
+	move.w d0,gmi_VerTotal(a1)
+	sub.w d3,d0
+	move.w d0,gmi_VerBlankSize(a1)
+	move.w (a2),d0
+	sub.w d3,d0
+	add.w 4(a2),d0
+	move.w d0,gmi_VerSyncStart(a1)
+	move.w 6(a2),gmi_VerSyncSize(a1)
 	move.l d1,d0
-	bra.s .done
-.invalid:
-	; Mode editing may temporarily pass zero or out-of-range dimensions.
-	; Keep its clock/timing arithmetic defined, while SetGC rejects scanout.
-	move.l #RTG_PIXEL_CLOCK,gmi_PixelClock(a1)
-	clr.w gmi_Clock(a1)
-	move.w #RTG_HTOTAL,gmi_HorTotal(a1)
-	move.w #(RTG_HTOTAL-RTG_WIDTH),gmi_HorBlankSize(a1)
-	move.w #RTG_HSTART,gmi_HorSyncStart(a1)
-	move.w #RTG_HSIZE,gmi_HorSyncSize(a1)
-	move.w #RTG_VTOTAL,gmi_VerTotal(a1)
-	move.w #(RTG_VTOTAL-RTG_HEIGHT),gmi_VerBlankSize(a1)
-	move.w #RTG_VSTART,gmi_VerSyncStart(a1)
-	move.w #RTG_VSIZE,gmi_VerSyncSize(a1)
-	moveq #0,d0
-.done:
-	movem.l (sp)+,d1/d2
+	movem.l (sp)+,d1-d4/a2-a3
 	rts
 
 ;------------------------------------------------------------------------------
@@ -1060,42 +1074,31 @@ GetPixelClock:
 .direct:
 	moveq #2,d1
 .clock:
-	cmpi.l #12,d0
+	cmpi.l #RTG_RASTER_CLOCKS,d0
 	bcc.s .invalid
-	move.l RepeatClocks(pc,d0.l*4),d0
+	move.l a2,-(sp)
+	bsr SelectedRaster
+	move.l Raster_Clocks(a2,d0.l*4),d0
+	movea.l (sp)+,a2
 	rts
 
-; Clock = physical pixel clock * logical HTotal * logical VTotal /
-; (physical HTotal * physical VTotal), rounded to the nearest integer Hz.
-; Entries are grouped by vertical factor, then horizontal factor. The default
-; raster's 3x vertical total rounds to 269, so its clocks include that rounding.
-; PixelClockCount is twelve: four horizontal by three vertical factors.
-RepeatClocks:
-	IFD RTG_720P
-	dc.l 74250000,37125000,24750000,18585000
-	dc.l 37125000,18562500,12375000,9292500
-	dc.l 24750000,12375000,8250000,6195000
-	ELSE
-	dc.l 66000000,33000000,22000000,16500000
-	dc.l 33000000,16500000,11000000,8250000
-	dc.l 22027295,11013648,7342432,5506824
-	ENDC
-RepeatCanvasWidth:
-	dc.w RTG_WIDTH,RTG_HALF_WIDTH,RTG_THIRD_WIDTH,RTG_QUARTER_WIDTH
-RepeatCanvasHeight:
-	dc.w RTG_HEIGHT,RTG_HALF_HEIGHT,RTG_THIRD_HEIGHT
-RepeatHTotal:
-	dc.w RTG_HTOTAL,(RTG_HTOTAL+1)/2,(RTG_HTOTAL+2)/3,(RTG_HTOTAL+3)/4
-RepeatHStart:
-	dc.w RTG_HSTART,(RTG_HSTART+1)/2,(RTG_HSTART+RTG_THIRD_BORDER+2)/3,(RTG_HSTART+RTG_QUARTER_BORDER+3)/4
-RepeatHSize:
-	dc.w RTG_HSIZE,RTG_HSIZE/2,RTG_HSIZE/3,RTG_HSIZE/4
-RepeatVTotal:
-	dc.w RTG_VTOTAL,(RTG_VTOTAL+1)/2,(RTG_VTOTAL+2)/3
-RepeatVStart:
-	dc.w RTG_VSTART,(RTG_VSTART+1)/2,(RTG_VSTART+2)/3
-RepeatVSize:
-	dc.w RTG_VSIZE,(RTG_VSIZE+1)/2,(RTG_VSIZE+2)/3
+; Width, height, totals H/V, H porch/sync, V porch/sync, 3x logical clock.
+; Each axis row contains the fit limit, logical total, front porch and sync.
+RasterTiming MACRO
+	dc.w \1,\2
+	dc.l 66000000,16500000,\9
+	dc.w \1,\3,\5,\6
+	dc.w \1/2,\3/2,(\5+1)/2,\6/2
+	dc.w \1/3,(\3+2)/3,(\5+2)/3,\6/3
+	dc.w \2,\4,\7,\8
+	dc.w \2/2,\4/2,(\7+1)/2,(\8+1)/2
+	dc.w \2/3,(\4+2)/3,(\7+2)/3,(\8+2)/3
+	ENDM
+
+Raster1024:
+	RasterTiming RTG_1024_WIDTH,RTG_1024_HEIGHT,1344,806,24,136,3,6,7342432
+Raster720:
+	RasterTiming RTG_720_WIDTH,RTG_720_HEIGHT,1650,750,110,40,5,5,7333333
 
 ;------------------------------------------------------------------------------
 SetInterrupt:
@@ -1165,7 +1168,22 @@ SetSplitPosition:
 	add.l d1,d0
 	move.w CardData_VStop(a0),d1
 	cmp.l d1,d0
-	bcs.s .store
+	bcc.s .disable
+	; Each section must fill the FIFO before scanout. Check the shorter
+	; section in indexed bytes, the worst case across SetDAC changes.
+	sub.w d0,d1
+	move.l d2,-(sp)
+	move.w d0,d2
+	sub.w CardData_VOrigin(a0),d2
+	cmp.w d2,d1
+	bls.s .shorter
+	move.w d2,d1
+.shorter:
+	mulu.w CardData_VRepeat(a0),d1
+	mulu.w CardData_SourceWidth(a0),d1
+	move.l (sp)+,d2
+	cmpi.l #512,d1
+	bcc.s .store
 .disable:
 	move.w #$7ff,d0
 .store:

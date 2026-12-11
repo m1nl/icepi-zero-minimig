@@ -1,9 +1,8 @@
 `timescale 1ns/1ps
 
 module hdmi_audio_stream_case #(
-    parameter RTG = 0, PIXEL_HZ = 66000000,
-    parameter FW = 1344, FH = 806, SW = 1024, SH = 768,
-    parameter HS_START = 24, HS_SIZE = 136, VS_START = 3, VS_SIZE = 6
+    parameter RTG = 0,
+    parameter MODE_720P = 1'b0
 )(output reg done = 0);
     reg clk = 0, reset = 1;
     always #5 clk = ~clk;
@@ -16,14 +15,8 @@ module hdmi_audio_stream_case #(
         left = 16'(captured * 257 + 1);
         right = 16'((captured * 769) ^ 16'hace1);
     end
-    hdmi #(
-        .AUDIO_BIT_WIDTH(16), .RTG_VIDEO_RATE(PIXEL_HZ),
-        .RTG_FRAME_WIDTH(FW), .RTG_FRAME_HEIGHT(FH),
-        .RTG_SCREEN_WIDTH(SW), .RTG_SCREEN_HEIGHT(SH),
-        .RTG_HSYNC_PULSE_START(HS_START), .RTG_HSYNC_PULSE_SIZE(HS_SIZE),
-        .RTG_VSYNC_PULSE_START(VS_START), .RTG_VSYNC_PULSE_SIZE(VS_SIZE)
-    ) dut (
-        .clk_pixel(clk), .clk_pixel_x5(clk), .reset(reset), .rtg_en(1'(RTG)),
+    hdmi #(.AUDIO_BIT_WIDTH(16)) dut (
+        .clk_pixel(clk), .clk_pixel_x5(clk), .reset(reset), .rtg_en(1'(RTG)), .rtg_mode(MODE_720P),
         .pal_mode(1'b1), .long_frame(1'b1), .interlace(1'b0),
         // Native wide mode has the tightest blanking: one packet per line.
         .screen_mode(2'd2), .offset_x(8'd0), .offset_y(7'd0),
@@ -58,7 +51,7 @@ module hdmi_audio_stream_case #(
                 for (lane = 0; lane < 4; lane = lane + 1) begin
                     if (subs[lane][23:0] !== {expected_left[delivered+lane], 8'd0} ||
                         subs[lane][47:24] !== {expected_right[delivered+lane], 8'd0})
-                        $fatal(1, "HDMI audio lost/reordered: RTG=%0d Hz=%0d packet=%0d lane=%0d", RTG, PIXEL_HZ, packets, lane);
+                        $fatal(1, "HDMI audio lost/reordered: RTG=%0d 720p=%0d packet=%0d lane=%0d", RTG, MODE_720P, packets, lane);
                 end
                 delivered = delivered + 4;
                 packets = packets + 1;
@@ -68,10 +61,10 @@ module hdmi_audio_stream_case #(
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
-        repeat (2 * (RTG ? FW*FH : 908*626)) @(negedge clk);
+        repeat (2 * (RTG ? (MODE_720P ? 1650*750 : 1344*806) : 908*626)) @(negedge clk);
         if (packets < 48 || captured - delivered >= 12)
             $fatal(1, "Insufficient HDMI audio progress");
-        $display("PASS: continuous HDMI audio across two frames, RTG=%0d Hz=%0d packets=%0d", RTG, RTG ? PIXEL_HZ : 28571400, packets);
+        $display("PASS: continuous HDMI audio across two frames, RTG=%0d 720p=%0d packets=%0d", RTG, MODE_720P, packets);
         done = 1;
     end
 endmodule
@@ -80,10 +73,7 @@ module hdmi_audio_stream_tb;
     wire native_done, rtg_done, hd_done;
     hdmi_audio_stream_case native_wide(native_done);
     hdmi_audio_stream_case #(.RTG(1)) rtg_1024(rtg_done);
-    hdmi_audio_stream_case #(
-        .RTG(1), .PIXEL_HZ(74250000), .FW(1650), .FH(750), .SW(1280), .SH(720),
-        .HS_START(110), .HS_SIZE(40), .VS_START(5), .VS_SIZE(5)
-    ) rtg_720p(hd_done);
+    hdmi_audio_stream_case #(.RTG(1), .MODE_720P(1'b1)) rtg_720p(hd_done);
     initial begin
         wait (native_done && rtg_done && hd_done);
         $finish;

@@ -83,7 +83,7 @@ port(
 end entity;
 
 architecture rtl of minimig_flea_e5_top is
-	-- RTG raster configuration. Match the driver profile and clock constraints.
+	-- Bit 1 of $B80110 selects the HDMI raster. Both rasters share this pixel clock.
 	constant RTG_PIXEL_HZ            : natural := 66000000;
 	constant RTG_PIXELX5_HZ          : natural := 5 * RTG_PIXEL_HZ;
 	constant RTG_FRAME_WIDTH         : natural := 1344;
@@ -150,6 +150,7 @@ architecture rtl of minimig_flea_e5_top is
 	attribute syn_keep of clk_usb, clk_rtg, clk_rtg_5x : signal is true;
 
 	signal rtg_enable	:	std_logic;
+	signal rtg_mode	:	std_logic;
 	signal rtg_active	:	std_logic := '0';
 	signal rtg_rgb	:	std_logic_vector(23 downto 0);
 
@@ -261,6 +262,7 @@ PORT map
 	CLK_RTG_IN => clk_rtg,
 
 	RTG_ENABLE => rtg_enable,
+	RTG_MODE => rtg_mode,
 	RTG_ACTIVE => rtg_active,
 	RTG_VIDEO_RESET => hdmi_reset,
 	RTG_RGB => rtg_rgb,
@@ -389,6 +391,7 @@ genvideo: block
 		reset	:	in  std_logic;
 
 		rtg_en	:	in std_logic;
+		rtg_mode	:	in std_logic;
 
 		rtg_pixel_request	:	out std_logic;
 		rtg_frame_request	:	out std_logic;
@@ -537,6 +540,7 @@ begin
 		reset => hdmi_reset,
 
 		rtg_en => rtg_active,
+		rtg_mode => rtg_mode,
 		rtg_pixel_request => hdmi_rtg_pixel_request,
 		rtg_frame_request => hdmi_rtg_frame_request,
 		rtg_line_prepare => hdmi_rtg_line_prepare,

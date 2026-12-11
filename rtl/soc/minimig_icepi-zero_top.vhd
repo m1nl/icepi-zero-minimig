@@ -61,7 +61,9 @@ port (
 end entity;
 
 architecture rtl of minimig_icepizero_top is
-	-- RTG raster configuration. Match the driver profile and clock constraints.
+	-- Bit 1 of the RTG display register at $B80110 selects the HDMI raster.
+	-- Both rasters use the same PLL and constraints. At 66 MHz the 720p
+	-- raster runs at 53.33 Hz, so its HDMI VIC is left unspecified.
 	constant RTG_PIXEL_HZ            : natural := 66000000;
 	constant RTG_PIXELX5_HZ          : natural := 5 * RTG_PIXEL_HZ;
 
@@ -76,18 +78,6 @@ architecture rtl of minimig_icepizero_top is
 	-- Bit 0 inverts HSync; bit 1 inverts VSync. CEA mode 0 is unspecified.
 	constant RTG_POLARITY_INVERT     : std_logic_vector(1 downto 0) := "11";
 	constant RTG_CEA_MODE            : natural := 0;
-
-	-- constant RTG_FRAME_WIDTH       : natural := 1650;
-	-- constant RTG_FRAME_HEIGHT      : natural := 750;
-	-- constant RTG_SCREEN_WIDTH      : natural := 1280;
-	-- constant RTG_SCREEN_HEIGHT     : natural := 720;
-	-- constant RTG_HSYNC_PULSE_START : natural := 110;
-	-- constant RTG_HSYNC_PULSE_SIZE  : natural := 40;
-	-- constant RTG_VSYNC_PULSE_START : natural := 5;
-	-- constant RTG_VSYNC_PULSE_SIZE  : natural := 5;
-	-- -- Bit 0 inverts HSync; bit 1 inverts VSync. CEA mode 0 is unspecified.
-	-- constant RTG_POLARITY_INVERT   : std_logic_vector(1 downto 0) := "00";
-	-- constant RTG_CEA_MODE          : natural := 0;
 
 	-- Internal signals
 	signal audio_l	:	std_logic_vector(15 downto 0);
@@ -109,6 +99,7 @@ architecture rtl of minimig_icepizero_top is
 	signal auxpll_locked	:	std_logic;
 
 	signal rtg_enable	:	std_logic;
+	signal rtg_mode	:	std_logic;
 	signal rtg_active	:	std_logic := '0';
 	signal rtg_rgb	:	std_logic_vector(23 downto 0);
 
@@ -254,6 +245,7 @@ begin
 		CLK_RTG_IN => clk_rtg,
 
 		RTG_ENABLE => rtg_enable,
+		RTG_MODE => rtg_mode,
 		RTG_ACTIVE => rtg_active,
 		RTG_VIDEO_RESET => hdmi_reset,
 		RTG_RGB => rtg_rgb,
@@ -424,6 +416,7 @@ begin
 			reset       	:	in  std_logic;
 
 			rtg_en	:	in std_logic;
+			rtg_mode	:	in std_logic;
 
 			rtg_pixel_request	:	out std_logic;
 			rtg_frame_request	:	out std_logic;
@@ -572,6 +565,7 @@ begin
 			reset => hdmi_reset,
 
 			rtg_en => rtg_active,
+			rtg_mode => rtg_mode,
 			rtg_pixel_request => hdmi_rtg_pixel_request,
 			rtg_frame_request => hdmi_rtg_frame_request,
 			rtg_line_prepare => hdmi_rtg_line_prepare,

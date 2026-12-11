@@ -5,7 +5,7 @@
 // This version synchronizes to an external sync signal which is expected to
 // have exactly half the horizontal refresh rate.
 
-// RTG mode generates free-running timing from the RTG_* parameters.
+// RTG mode generates free-running timing from the selected RTG profile.
 
 module hdmi
 #(
@@ -58,13 +58,24 @@ module hdmi
     parameter bit [ 9:0] RTG_VSYNC_PULSE_START = 3,
     parameter bit [ 9:0] RTG_VSYNC_PULSE_SIZE = 6,
     parameter bit [ 1:0] RTG_POLARITY_INVERT = 2'b11,
-    parameter bit [ 7:0] RTG_CEA_MODE = 8'd0
+    parameter bit [ 7:0] RTG_CEA_MODE = 8'd0,
+
+    parameter bit [10:0] RTG_720P_FRAME_WIDTH = 1650,
+    parameter bit [ 9:0] RTG_720P_FRAME_HEIGHT = 750,
+    parameter bit [10:0] RTG_720P_SCREEN_WIDTH = 1280,
+    parameter bit [ 9:0] RTG_720P_SCREEN_HEIGHT = 720,
+    parameter bit [10:0] RTG_720P_HSYNC_PULSE_START = 110,
+    parameter bit [10:0] RTG_720P_HSYNC_PULSE_SIZE = 40,
+    parameter bit [ 9:0] RTG_720P_VSYNC_PULSE_START = 5,
+    parameter bit [ 9:0] RTG_720P_VSYNC_PULSE_SIZE = 5,
+    parameter bit [ 1:0] RTG_720P_POLARITY_INVERT = 2'b00,
+    parameter bit [ 7:0] RTG_720P_CEA_MODE = 8'd0
 )
 (
-    input logic clk_pixel_x5,
-    input logic clk_pixel,
+    input wire clk_pixel_x5,
+    input wire clk_pixel,
     // synchronous reset back to 0,0
-    input logic reset,
+    input wire reset,
 
     output reg frame_start_toggle,
     output reg vblank_start_toggle,
@@ -76,27 +87,28 @@ module hdmi
     output reg osd_pixel_request,
     output reg osd_frame_request,
 
-    input logic       rtg_en,      // 1 for free-running RTG timing
-    input logic       pal_mode,    // 1 for pal timing
-    input logic       long_frame,  // 1 if short frame has been detected
-    input logic       interlace,   // 1 if interlace has been detected
-    input logic [1:0] screen_mode, // 1 for overscan, 2 for wide, other default
+    input wire       rtg_en,      // 1 for free-running RTG timing
+    input wire       rtg_mode,    // clk_sys request, 1 for 720p framing
+    input wire       pal_mode,    // 1 for pal timing
+    input wire       long_frame,  // 1 if short frame has been detected
+    input wire       interlace,   // 1 if interlace has been detected
+    input wire [1:0] screen_mode, // 1 for overscan, 2 for wide, other default
 
-    input [7:0] offset_x,
-    input [6:0] offset_y,
+    input wire [7:0] offset_x,
+    input wire [6:0] offset_y,
 
-    input logic vsync_in,
-    input logic hsync_in,
+    input wire vsync_in,
+    input wire hsync_in,
 
-    input logic [23:0] rgb,
+    input wire [23:0] rgb,
 
-    input  logic [AUDIO_BIT_WIDTH-1:0] audio_sample_word_0,
-    input  logic [AUDIO_BIT_WIDTH-1:0] audio_sample_word_1,
-    output logic                       audio_sample_en,
+    input  wire [AUDIO_BIT_WIDTH-1:0] audio_sample_word_0,
+    input  wire [AUDIO_BIT_WIDTH-1:0] audio_sample_word_1,
+    output wire                       audio_sample_en,
 
     // These outputs go to your HDMI port
-    output logic [2:0] tmds,
-    output logic tmds_clock
+    output wire [2:0] tmds,
+    output wire tmds_clock
 );
 
 localparam int NUM_CHANNELS = 3;
@@ -106,40 +118,98 @@ localparam [10:0] NATIVE_FRAME_WIDTH = 11'd908;
 logic hsync;
 logic vsync;
 
-logic [1:0] invert;
+(* ASYNC_REG = "TRUE" *) logic [1:0] rtg_mode_sync = 2'b00;
+logic rtg_720p_active = 1'b0;
+wire rtg_720p = rtg_en && rtg_720p_active;
+wire [1:0] invert = rtg_720p ? RTG_720P_POLARITY_INVERT : rtg_en ? RTG_POLARITY_INVERT : 2'b11;
 
-logic [7:0] cea_pal    = 8'd17; // 720x576p @ 50Hz
-logic [7:0] cea_pal_i  = 8'd21; // 720(1440)x576i @ 50Hz
-logic [7:0] cea_ntsc   = 8'd02; // 720x480p @ 59.94/60Hz
-logic [7:0] cea_ntsc_i = 8'd06; // 720(1440)x480i @ 59.94/60Hz
+localparam [7:0] CEA_PAL    = 8'd17; // 720x576p @ 50Hz
+localparam [7:0] CEA_PAL_I  = 8'd21; // 720(1440)x576i @ 50Hz
+localparam [7:0] CEA_NTSC   = 8'd02; // 720x480p @ 59.94/60Hz
+localparam [7:0] CEA_NTSC_I = 8'd06; // 720(1440)x480i @ 59.94/60Hz
 
-logic [10:0] screen_width;
-logic [10:0] hsync_pulse_start;
-logic [10:0] hsync_pulse_size;
+// Build all horizontal boundaries from constants before selecting a profile.
+typedef struct packed {
+    logic [10:0] width;
+    logic [10:0] last_active;
+    logic [10:0] hsync_start;
+    logic [10:0] hsync_end;
+    logic [10:0] island_preamble;
+    logic [10:0] island_guard;
+    logic [10:0] island_start;
+    logic [10:0] island_end;
+    logic [10:0] island_guard_end;
+    logic        has_packets;
+} horizontal_timing_t;
 
-logic [9:0] frame_height;
+function automatic logic [$bits(horizontal_timing_t)-1:0] horizontal_timing(
+    input logic [10:0] total_width,
+    input logic [10:0] active_width,
+    input logic [10:0] sync_offset,
+    input logic [10:0] sync_width
+);
+    int packets;
+    logic [10:0] island_end;
+    horizontal_timing_t timing;
+    begin
+        // HDMI control, preambles and guard bands consume 30 blank pixels.
+        packets = (int'(total_width) - int'(active_width) - 30) / 32;
+        if (packets > 18)
+            packets = 18;
+        timing.width = active_width;
+        timing.last_active = active_width - 11'd1;
+        timing.hsync_start = active_width + sync_offset;
+        timing.hsync_end = active_width + sync_offset + sync_width;
+        timing.island_preamble = active_width + 11'd4;
+        timing.island_guard = active_width + 11'd12;
+        timing.island_start = active_width + 11'd14;
+        island_end = active_width + 11'd14 + 11'(packets * 32);
+        timing.island_end = island_end;
+        timing.island_guard_end = island_end + 11'd2;
+        timing.has_packets = packets > 0;
+        horizontal_timing = timing;
+    end
+endfunction
+
+horizontal_timing_t h_timing;
+localparam [$bits(horizontal_timing_t)-1:0] NATIVE_DEFAULT = horizontal_timing(NATIVE_FRAME_WIDTH, 11'd720, 11'd24, 11'd72);
+localparam [$bits(horizontal_timing_t)-1:0] NATIVE_OVERSCAN = horizontal_timing(NATIVE_FRAME_WIDTH, 11'd768, 11'd24, 11'd72);
+localparam [$bits(horizontal_timing_t)-1:0] NATIVE_WIDE = horizontal_timing(NATIVE_FRAME_WIDTH, 11'd832, 11'd24, 11'd48);
+localparam [$bits(horizontal_timing_t)-1:0] RTG_DEFAULT = horizontal_timing(RTG_FRAME_WIDTH, RTG_SCREEN_WIDTH, RTG_HSYNC_PULSE_START, RTG_HSYNC_PULSE_SIZE);
+localparam [$bits(horizontal_timing_t)-1:0] RTG_720P = horizontal_timing(RTG_720P_FRAME_WIDTH, RTG_720P_SCREEN_WIDTH, RTG_720P_HSYNC_PULSE_START, RTG_720P_HSYNC_PULSE_SIZE);
+
+wire [10:0] screen_width = h_timing.width;
+logic [9:0] last_line_y;
 logic [9:0] screen_height;
-logic [9:0] vsync_pulse_start;
-logic [9:0] vsync_pulse_size;
-
+wire [9:0] rtg_last_line_y = rtg_mode_sync[1] ? RTG_720P_FRAME_HEIGHT - 10'd1 : RTG_FRAME_HEIGHT - 10'd1;
+wire [9:0] rtg_screen_height = rtg_mode_sync[1] ? RTG_720P_SCREEN_HEIGHT : RTG_SCREEN_HEIGHT;
+wire [7:0] rtg_cea_mode = rtg_mode_sync[1] ? RTG_720P_CEA_MODE : RTG_CEA_MODE;
 logic [7:0] video_id_code;
 
 logic [10:0] cx;
 logic  [9:0] cy;
 
-// Subtract from each fixed width before selecting the mode, so the counter
-// wrap comparison does not need a runtime subtraction after the width mux.
-wire [10:0] last_pixel_x = rtg_en ? RTG_FRAME_WIDTH - 11'd1 : NATIVE_FRAME_WIDTH - 11'd1;
+wire [10:0] last_pixel_x = rtg_720p ? RTG_720P_FRAME_WIDTH - 11'd1 :
+    rtg_en ? RTG_FRAME_WIDTH - 11'd1 : NATIVE_FRAME_WIDTH - 11'd1;
 wire last_pixel = cx == last_pixel_x;
+wire last_line = cy == last_line_y;
+wire last_frame_pixel = last_pixel && last_line;
 
-// RTG-only request coordinates, RTG_REQUEST_LEAD pixels ahead.
-// Request wrap and blanking derive from the configured RTG raster.
-// Keep the board PLL, clock constraints and driver profile consistent.
-localparam [10:0] REGISTERED_LEAD = RTG_REQUEST_LEAD + 1;
+// Keep even the final blanking pixels on the old raster. The registered
+// timing boundaries and mode bit all take effect at the same frame wrap.
+always_ff @(posedge clk_pixel) begin
+    rtg_mode_sync <= {rtg_mode_sync[0], rtg_mode};
+    if (reset || last_frame_pixel)
+        rtg_720p_active <= rtg_mode_sync[1];
+end
 
-localparam [10:0] SCAN_WRAP = RTG_FRAME_WIDTH - (RTG_REQUEST_LEAD + 1);
-localparam [10:0] SCAN_BLANK = RTG_SCREEN_WIDTH - (RTG_REQUEST_LEAD + 1);
-localparam [ 1:0] SCAN_WRAP_STEP = RTG_REQUEST_LEAD + 1;
+// Registration adds one pixel to the lookahead. Move the request boundaries
+// earlier by that amount so the raster needs only one incrementer per axis.
+localparam [10:0] REGISTERED_LEAD = 11'(RTG_REQUEST_LEAD + 1);
+wire [10:0] scan_wrap_x = rtg_720p ? RTG_720P_FRAME_WIDTH - REGISTERED_LEAD : RTG_FRAME_WIDTH - REGISTERED_LEAD;
+wire [10:0] scan_blank_x = rtg_720p ? RTG_720P_SCREEN_WIDTH - REGISTERED_LEAD : RTG_SCREEN_WIDTH - REGISTERED_LEAD;
+wire [10:0] scan_frame_x = rtg_720p ? RTG_720P_FRAME_WIDTH - REGISTERED_LEAD - 11'd1 :
+    RTG_FRAME_WIDTH - REGISTERED_LEAD - 11'd1;
 
 `ifndef SYNTHESIS
 initial begin
@@ -148,17 +218,16 @@ initial begin
 end
 `endif
 
-// Registering adds one cycle, so compute REQUEST_LEAD+1 pixels ahead.
-// The output then describes (cx,cy)+REQUEST_LEAD after this edge.
-// The low-two-bit wrap shortcut is taken only when horizontal total is divisible by
-// four; other branch is taken if it does not satisfy that condition.
-wire scan_next_line = cx >= SCAN_WRAP;
+wire [9:0] last_active_y = rtg_720p ? RTG_720P_SCREEN_HEIGHT - 10'd1 :
+    rtg_en ? RTG_SCREEN_HEIGHT - 10'd1 : screen_height == 10'd576 ? 10'd575 : 10'd479;
+wire scan_next_line = cx >= scan_wrap_x;
+wire scan_active_line = scan_next_line ? (last_line || cy < last_active_y) : cy < screen_height;
 
-wire [10:0] scan_x = scan_next_line ? ((RTG_FRAME_WIDTH % 4 == 0) ? {9'd0, (cx[1:0] + SCAN_WRAP_STEP)} : (cx - SCAN_WRAP)) : (cx + REGISTERED_LEAD);
-wire  [9:0] scan_y = scan_next_line ? (cy == (RTG_FRAME_HEIGHT - 1) ? 10'd0 : cy + 10'd1) : cy;
-
-// Aligned 256x128 window: no full-width range comparisons or subtraction.
-wire osd_window = (scan_x[10:7] == 4'd5 || scan_x[10:7] == 4'd6) && scan_y[9:7] == 3'd4;
+// Aligned 256x128 window at X=640..895, Y=512..639 in both profiles.
+// Only custom rasters that wrap before X=896 need a wrap check.
+wire [10:0] osd_x = cx + REGISTERED_LEAD;
+wire osd_same_line = (RTG_FRAME_WIDTH >= 11'd896 && RTG_720P_FRAME_WIDTH >= 11'd896) || !scan_next_line;
+wire osd_window = osd_same_line && (osd_x[10:7] == 4'd5 || osd_x[10:7] == 4'd6) && cy[9:7] == 3'd4;
 
 always @(posedge clk_pixel) begin
     if (reset || !rtg_en) begin
@@ -170,15 +239,14 @@ always @(posedge clk_pixel) begin
         osd_frame_request <= 0;
 
     end else begin
-        rtg_pixel_request <= (cx < SCAN_BLANK || scan_next_line) && scan_y < RTG_SCREEN_HEIGHT;
+        rtg_pixel_request <= (cx < scan_blank_x || scan_next_line) && scan_active_line;
         // Arm RTG one cycle before its first pixel request, during blanking.
-        rtg_frame_request <= cx == (SCAN_WRAP - 1) && cy == (RTG_FRAME_HEIGHT - 1);
+        rtg_frame_request <= cx == scan_frame_x && last_line;
         // First horizontal-blank request: prepare the NEXT row while idle.
-        rtg_line_prepare <= cx == SCAN_BLANK;
+        rtg_line_prepare <= cx == scan_blank_x;
 
-        // X=640..895, Y=512..639: 128 pixels from right and bottom.
         osd_pixel_request <= osd_window;
-        osd_frame_request <= osd_window && scan_x[7:0] == 8'd128 && scan_y[6:0] == 0;
+        osd_frame_request <= osd_window && osd_x[7:0] == 8'd128 && cy[6:0] == 0;
     end
 end
 
@@ -210,57 +278,33 @@ logic [1:0] screen_mode_d;
 
 logic video_mode_changed;
 
-always_comb begin
-    hsync = invert[0] ^ (cx >= screen_width + hsync_pulse_start && cx < screen_width + hsync_pulse_start + hsync_pulse_size);
-    // Vsync pulses begin and end at the start of hsync in all modes.
-    if (cy == screen_height + vsync_pulse_start - 1)
-        vsync = invert[1] ^ (cx >= screen_width + hsync_pulse_start);
-    else if (cy == screen_height + vsync_pulse_start + vsync_pulse_size - 1)
-        vsync = invert[1] ^ (cx < screen_width + hsync_pulse_start);
-    else
-        vsync = invert[1] ^ (cy >= screen_height + vsync_pulse_start && cy < screen_height + vsync_pulse_start + vsync_pulse_size);
-end
+wire [9:0] vsync_start_line = rtg_720p ? RTG_720P_SCREEN_HEIGHT + RTG_720P_VSYNC_PULSE_START - 10'd1 :
+    rtg_en ? RTG_SCREEN_HEIGHT + RTG_VSYNC_PULSE_START - 10'd1 :
+    screen_height == 10'd576 ? 10'd580 : 10'd484;
+wire [9:0] vsync_end_line = rtg_720p ? RTG_720P_SCREEN_HEIGHT + RTG_720P_VSYNC_PULSE_START + RTG_720P_VSYNC_PULSE_SIZE - 10'd1 :
+    rtg_en ? RTG_SCREEN_HEIGHT + RTG_VSYNC_PULSE_START + RTG_VSYNC_PULSE_SIZE - 10'd1 :
+    screen_height == 10'd576 ? 10'd585 : 10'd489;
+wire hsync_started = cx >= h_timing.hsync_start;
 
-always_comb begin
-    invert = rtg_en ? RTG_POLARITY_INVERT : 2'b11;
+assign hsync = invert[0] ^ (hsync_started && cx < h_timing.hsync_end);
+// VSync edges use the HSync start position on the preceding line.
+assign vsync = invert[1] ^ (cy == vsync_start_line ? hsync_started :
+    cy == vsync_end_line ? !hsync_started : cy > vsync_start_line && cy < vsync_end_line);
 
-    hsync_pulse_start = rtg_en ? RTG_HSYNC_PULSE_START : 11'd24;
-
-    vsync_pulse_start = rtg_en ? RTG_VSYNC_PULSE_START : 10'd5;
-    vsync_pulse_size = rtg_en ? RTG_VSYNC_PULSE_SIZE : 10'd5;
-end
-
-// Mode-dependent reset values are sampled synchronously. The clock controller
-// holds reset through switching and releases it on the selected pixel clock.
+// The clock controller holds reset through native/RTG clock switching.
 always_ff @(posedge clk_pixel) begin
-    if (reset)
-    begin
-        screen_width <= rtg_en ? RTG_SCREEN_WIDTH : 11'd720;
-        hsync_pulse_size <= rtg_en ? RTG_HSYNC_PULSE_SIZE : 11'd72;
+    if (reset) begin
+        h_timing <= rtg_en ? (rtg_mode_sync[1] ? RTG_720P : RTG_DEFAULT) : NATIVE_DEFAULT;
         screen_mode_d <= screen_mode;
-    end
-    else if (rtg_en)
-    begin
-        screen_width <= RTG_SCREEN_WIDTH;
-        hsync_pulse_size <= RTG_HSYNC_PULSE_SIZE;
-    end
-    else if (offset_x_r == 0 && offset_y_r == 0 && !sync_done)
-    begin
+    end else if (rtg_en) begin
+        if (last_frame_pixel)
+            h_timing <= rtg_mode_sync[1] ? RTG_720P : RTG_DEFAULT;
+    end else if (offset_x_r == 0 && offset_y_r == 0 && !sync_done) begin
         case (screen_mode)
-            default: begin
-                screen_width <= 11'd720;
-                hsync_pulse_size <= 11'd72;
-            end
-            2'b01: begin
-                screen_width <= 11'd768;
-                hsync_pulse_size <= 11'd72;
-            end
-            2'b10: begin
-                screen_width <= 11'd832;
-                hsync_pulse_size <= 11'd48;
-            end
+            2'b01: h_timing <= NATIVE_OVERSCAN;
+            2'b10: h_timing <= NATIVE_WIDE;
+            default: h_timing <= NATIVE_DEFAULT;
         endcase
-
         screen_mode_d <= screen_mode;
     end
 end
@@ -286,22 +330,24 @@ always_ff @(posedge clk_pixel) begin
         offset_x_r <= 0;
         offset_y_r <= 0;
 
-        frame_height <= rtg_en ? RTG_FRAME_HEIGHT : 10'd626;
-        screen_height <= rtg_en ? RTG_SCREEN_HEIGHT : 10'd576;
-        video_id_code <= rtg_en ? RTG_CEA_MODE : cea_pal;
+        last_line_y <= rtg_en ? rtg_last_line_y : 10'd625;
+        screen_height <= rtg_en ? rtg_screen_height : 10'd576;
+        video_id_code <= rtg_en ? rtg_cea_mode : CEA_PAL;
 
         video_mode_d <= video_mode;
     end
     else
     begin
         cx <= last_pixel ? 11'd0 : cx + 1'b1;
-        cy <= last_pixel ? cy == frame_height-1'b1 ? 10'd0 : cy + 1'b1 : cy;
+        cy <= last_pixel ? last_line ? 10'd0 : cy + 1'b1 : cy;
 
         if (rtg_en)
         begin
-            frame_height <= RTG_FRAME_HEIGHT;
-            screen_height <= RTG_SCREEN_HEIGHT;
-            video_id_code <= RTG_CEA_MODE;
+            if (last_frame_pixel) begin
+                last_line_y <= rtg_last_line_y;
+                screen_height <= rtg_screen_height;
+                video_id_code <= rtg_cea_mode;
+            end
             offset_x_r <= 0;
             offset_y_r <= 0;
             sync_done <= 0;
@@ -332,34 +378,34 @@ always_ff @(posedge clk_pixel) begin
                 // timing here is based on video_analyzer.v from MiSTle project
                 casez ({pal_mode, long_frame, interlace})
                     3'b110: begin
-                        frame_height <= 10'd626;
+                        last_line_y <= 10'd625;
                         screen_height <= 10'd576;
-                        video_id_code <= cea_pal;
+                        video_id_code <= CEA_PAL;
                     end
                     3'b100: begin
-                        frame_height <= 10'd624;
+                        last_line_y <= 10'd623;
                         screen_height <= 10'd576;
-                        video_id_code <= cea_pal;
+                        video_id_code <= CEA_PAL;
                     end
                     3'b1z1: begin
-                        frame_height <= 10'd625;
+                        last_line_y <= 10'd624;
                         screen_height <= 10'd576;
-                        video_id_code <= cea_pal_i;
+                        video_id_code <= CEA_PAL_I;
                     end
                     3'b010: begin
-                        frame_height <= 10'd526;
+                        last_line_y <= 10'd525;
                         screen_height <= 10'd480;
-                        video_id_code <= cea_ntsc;
+                        video_id_code <= CEA_NTSC;
                     end
                     3'b000: begin
-                        frame_height <= 10'd524;
+                        last_line_y <= 10'd523;
                         screen_height <= 10'd480;
-                        video_id_code <= cea_ntsc;
+                        video_id_code <= CEA_NTSC;
                     end
                     3'b0z1: begin
-                        frame_height <= 10'd525;
+                        last_line_y <= 10'd524;
                         screen_height <= 10'd480;
-                        video_id_code <= cea_ntsc_i;
+                        video_id_code <= CEA_NTSC_I;
                     end
                 endcase
 
@@ -401,9 +447,11 @@ generate
         logic video_guard = 1;
         logic video_preamble = 0;
 
-        wire [10:0] video_guard_start = rtg_en ? RTG_FRAME_WIDTH - 11'd2 : NATIVE_FRAME_WIDTH - 11'd2;
-        wire [10:0] video_preamble_start = rtg_en ? RTG_FRAME_WIDTH - 11'd10 : NATIVE_FRAME_WIDTH - 11'd10;
-        wire [10:0] frame_width = rtg_en ? RTG_FRAME_WIDTH : NATIVE_FRAME_WIDTH;
+        wire [10:0] video_guard_start = rtg_720p ? RTG_720P_FRAME_WIDTH - 11'd2 :
+            rtg_en ? RTG_FRAME_WIDTH - 11'd2 : NATIVE_FRAME_WIDTH - 11'd2;
+        wire [10:0] video_preamble_start = rtg_720p ? RTG_720P_FRAME_WIDTH - 11'd10 :
+            rtg_en ? RTG_FRAME_WIDTH - 11'd10 : NATIVE_FRAME_WIDTH - 11'd10;
+        wire [10:0] frame_width = rtg_720p ? RTG_720P_FRAME_WIDTH : rtg_en ? RTG_FRAME_WIDTH : NATIVE_FRAME_WIDTH;
 
         always_ff @(posedge clk_pixel, posedge reset)
         begin
@@ -414,42 +462,16 @@ generate
             end
             else
             begin
-                video_guard <= cx >= video_guard_start && cx < frame_width && (cy == frame_height - 1 || cy < screen_height - 1 /* no VG at end of last line */);
-                video_preamble <= cx >= video_preamble_start && cx < video_guard_start && (cy == frame_height - 1 || cy < screen_height - 1 /* no VP at end of last line */);
+                video_guard <= cx >= video_guard_start && cx < frame_width && (last_line || cy < last_active_y /* no VG at end of last line */);
+                video_preamble <= cx >= video_preamble_start && cx < video_guard_start && (last_line || cy < last_active_y /* no VP at end of last line */);
             end
         end
 
-        // See Section 5.2.3.1
-        int max_num_packets_alongside;
-        logic [4:0] num_packets_alongside;
-        always_comb
-        begin
-            // quantize values for max_num_packets_alongside based on the template:
-            // max_num_packets_alongside = (frame_width - screen_width  /* VD period */ - 2 /* V guard */ - 8 /* V preamble */ - 4 /* Min V control period */ - 2 /* DI trailing guard */ - 2 /* DI leading guard */ - 8 /* DI premable */ - 4 /* Min DI control period */) / 32;
-            if (rtg_en)
-                max_num_packets_alongside = (RTG_FRAME_WIDTH - RTG_SCREEN_WIDTH - 2 - 8 - 4 - 2 - 2 - 8 - 4) / 32;
-            else case (screen_mode)
-                default: begin
-	                max_num_packets_alongside = (NATIVE_FRAME_WIDTH - 720 /* VD period */ - 2 /* V guard */ - 8 /* V preamble */ - 4 /* Min V control period */ - 2 /* DI trailing guard */ - 2 /* DI leading guard */ - 8 /* DI premable */ - 4 /* Min DI control period */) / 32;
-                end
-                2'b01: begin
-	                max_num_packets_alongside = (NATIVE_FRAME_WIDTH - 768 /* VD period */ - 2 /* V guard */ - 8 /* V preamble */ - 4 /* Min V control period */ - 2 /* DI trailing guard */ - 2 /* DI leading guard */ - 8 /* DI premable */ - 4 /* Min DI control period */) / 32;
-                end
-                2'b10: begin
-	                max_num_packets_alongside = (NATIVE_FRAME_WIDTH - 832 /* VD period */ - 2 /* V guard */ - 8 /* V preamble */ - 4 /* Min V control period */ - 2 /* DI trailing guard */ - 2 /* DI leading guard */ - 8 /* DI premable */ - 4 /* Min DI control period */) / 32;
-                end
-            endcase
-
-            if (max_num_packets_alongside > 18)
-                num_packets_alongside = 5'd18;
-            else
-                num_packets_alongside = 5'(max_num_packets_alongside);
-        end
-
-        logic data_island_period_instantaneous;
-        assign data_island_period_instantaneous = num_packets_alongside > 0 && cx >= screen_width + 14 && cx < screen_width + 14 + num_packets_alongside * 32;
-        logic packet_enable;
-        assign packet_enable = data_island_period_instantaneous && 5'(cx + screen_width + 18) == 5'd0;
+        // See Section 5.2.3.1. Both packet bounds share their lower
+        // five bits because each packet occupies exactly 32 pixels.
+        wire data_island_period_instantaneous = h_timing.has_packets &&
+            cx >= h_timing.island_start && cx < h_timing.island_end;
+        wire packet_enable = data_island_period_instantaneous && cx[4:0] == h_timing.island_start[4:0];
 
         logic data_island_guard = 0;
         logic data_island_preamble = 0;
@@ -464,11 +486,12 @@ generate
             end
             else
             begin
-	        data_island_guard <= num_packets_alongside > 0 && (
-                    (cx >= screen_width + 12 && cx < screen_width + 14) /* leading guard */ ||
-                    (cx >= screen_width + 14 + num_packets_alongside * 32 && cx < screen_width + 14 + num_packets_alongside * 32 + 2) /* trailing guard */
+                data_island_guard <= h_timing.has_packets && (
+                    (cx >= h_timing.island_guard && cx < h_timing.island_start) ||
+                    (cx >= h_timing.island_end && cx < h_timing.island_guard_end)
                 );
-                data_island_preamble <= num_packets_alongside > 0 && cx >= screen_width + 4 && cx < screen_width + 12;
+                data_island_preamble <= h_timing.has_packets &&
+                    cx >= h_timing.island_preamble && cx < h_timing.island_guard;
                 data_island_period <= data_island_period_instantaneous;
             end
         end
@@ -477,7 +500,7 @@ generate
         logic [23:0] header;
         logic [55:0] sub_0, sub_1, sub_2, sub_3;
         logic video_field_end;
-        assign video_field_end = cx == screen_width - 1'b1 && cy == screen_height - 1'b1;
+        assign video_field_end = cx == h_timing.last_active && cy == last_active_y;
         logic [4:0] packet_pixel_counter;
 
         packet_picker #(

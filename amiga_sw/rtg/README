@@ -16,44 +16,33 @@ Run from the repository root:
 
     make -C amiga_sw/rtg
 
-Every normal build produces both profiles in separate files:
+The build produces one minimig.card driver for both HDMI rasters, its
+minimig.card.lst listing, the rtgcheck diagnostic and minimig-rtg.adf.
 
-  1024x768: minimig.card, minimig.card.lst, minimig-rtg.adf
-  1280x720: minimig-720p.card, minimig-720p.card.lst, minimig-rtg-720p.adf
+Driver 1.17 uses one HDMI profile for every Picasso96 mode. The default is
+1024x768. Add RTG720P to the Minimig monitor icon's tooltypes for 1280x720.
+The wide profile requires a core with the raster selector at $B80110 bit 1.
+With 1650x750 totals it runs at 53.33 Hz on the 66 MHz cores and 43.64 Hz
+on the 54 MHz FleaFPGA Ohm. Picasso96 timing values assume 66 MHz.
 
-The 1024x768 driver describes a 66 MHz raster. The 720p build defines
-RTG_720P for the assembler and describes 1280x720 at 74.25 MHz,
-with totals 1650x750, horizontal front porch/sync 110/40 and vertical front
-porch/sync 5/5. HDMI, RTG scanout, the board PLL and clock constraints must
-be configured for the same raster. The driver does not change FPGA timing.
+Create custom modes in Picasso96Mode from 16x16 up to the profile maximum.
+The largest equal horizontal and vertical repeat that fits the requested
+size is selected for CLUT, RGB565 and RGB555. Limits before cropping are
 
-Driver 1.15 requires explicit bitmap stride and write-only configuration in
-its matching core. Only status ($0c), ID ($0e) and display enable ($10) have
-readback. rtgcheck reads only ID/status. SetGC initializes the full aligned
-bitmap pitch; SetPanning may update it for a wider virtual bitmap. Zero stride
-no longer selects an automatic row size. Install core and driver together.
+  Profile       1x1        2x2       3x3
+  Default       1024x768   512x384   341x256
+  RTG720P       1280x720   640x360   426x240
 
-Driver 1.14 requires the matching programmable-viewport FPGA core. Horizontal
-repetition supports 1x/2x/3x/4x, independently of vertical 1x/2x/3x. The driver
-chooses the largest factors that fit and programs black borders around the
-visible image. No FPGA source-size constants or division are needed.
+The driver trims the right edge to a multiple of 16 source pixels and the
+bottom to a multiple of 16 lines (8 at 2x). It preserves the bitmap stride
+and centers the visible area in 16-output-pixel steps. Any unmatched border
+block goes on the right or bottom. 320x240 uses 3x3 in both profiles.
+640x360 fills the wide profile at 2x2. 800x600 displays 800x592 at 1x1.
+Out-of-range modes disable RTG and retain defined editor clock values.
 
-Maximum aligned source sizes for each factor:
-
-  1024x768: widths 1024 / 512 / 336 / unavailable; heights 768 / 384 / 256
-  1280x720: widths 1280 / 640 / 416 / 320; heights 720 / 352 / 240
-
-Smaller dimensions down to 320x192 work too. Horizontal 4x is available only
-in the 720p driver profile under this minimum. Width, height and viewport boundaries use units
-of 16 pixels. Nonaligned source dimensions are cropped down to multiples of
-16 while preserving the full bitmap byte stride. Borders are centered to the
-nearest lower 16-pixel boundary; any unmatched block stays right/bottom.
-For example, 1280x352 at 1x2 occupies 704 lines of 720p with 16 border lines
-below. Requesting 1280x360 crops its final eight source lines to achieve this.
-Source width below 320, source height below 192, or dimensions beyond the
-physical raster cannot enable scanout. The check follows 16-pixel rounding.
-Small offscreen bitmap allocations remain supported.
-The .card file does not install a Picasso96Mode mode list.
+SetGC initializes the full aligned pitch. SetPanning may update it for a
+wider virtual bitmap. Zero stride does not select an automatic row size.
+Only status ($0c), ID ($0e) and display enable ($10 bit 0) have readback.
 
 Viewport registers, relative to $B80100:
 
@@ -61,25 +50,22 @@ Viewport registers, relative to $B80100:
   $1c / $1e: vertical start / exclusive stop, in 16 output lines
   $20: visible source row length, in 16-byte bursts
 
+$10 bit 0 controls RTG enable. Write-only bit 1 selects 1280x720. The driver
+writes both bits whenever P96 changes mode or display selection.
 $14 retains packed factor-minus-one repetition (H bits 1:0, V bits 3:2),
 $16 holds the explicit bitmap stride in 16-byte bursts.
 $12 remains the absolute output split row ($7ff disables). SetSplitPosition
 scales the source split and adds the viewport origin; sub-16-line splits
-remain supported. Settings are snapshotted for the next prepared frame.
+are enabled when both sections can prefill their FIFOs. Settings are snapshotted for the next prepared frame.
 The driver validates geometry; hardware follows the programmed values.
 Older drivers do not initialize the viewport and are incompatible.
-
-The Makefile always builds both profiles; no RTG_720P make option is needed.
-For direct assembly, define RTG_720P only for the 720p build. The raster
-constants and RepeatClocks in minimig.card.asm are the place to add profiles.
 
 Serial debug logging is disabled by default. To include it in the driver:
 
     make -C amiga_sw/rtg DEBUG=1
 
 Use DEBUG=0 (or omit DEBUG) to return to the normal build. Changing this
-option rebuilds both drivers and floppy images without requiring make clean.
-The standalone rtgcheck diagnostic is available in both builds.
+option rebuilds the driver and floppy image without requiring make clean.
 
 Missing Amiga NDK and public/private P96 headers are downloaded into the
 ignored .deps directory by download_deps.sh. Subsequent builds reuse them.
@@ -93,28 +79,18 @@ headers supply boardinfo.i and settings.i, while libraries/Picasso96.i
 supplies the RGB format constants. The old P96BoardInfo.i/P96CardStruct.i/
 P96ModeInfo.i dependencies are unused.
 
-Both ADF files are 880 KiB OFS transfer images. The standard disk is named
-MinimigRTG; the 720p disk is named MinimigRTG720p. Each contains its profile's
-driver at Libs/Picasso96/minimig.card so the installed name and BOARDTYPE=minimig
-stay the same. Insert the matching disk in a running Amiga and copy with:
+The 880 KiB OFS transfer image is named MinimigRTG. Insert it in a running
+Amiga and copy the driver with:
 
     Copy MinimigRTG:Libs/Picasso96/minimig.card LIBS:Picasso96/minimig.card
-
-For the 720p FPGA configuration, use:
-
-    Copy MinimigRTG720p:Libs/Picasso96/minimig.card LIBS:Picasso96/minimig.card
-
-When installing directly from host files, rename minimig-720p.card to
-minimig.card at the destination. Install only the profile matching the core.
 
 P96 must already be installed; the floppy is a transfer disk, not a boot disk.
 The disk also includes the read-only rtgcheck diagnostic. Run
 MinimigRTG:rtgcheck from an Amiga Shell to print the RTG ID/status registers,
 available 24-bit Fast RAM, installed .card version and its FindCard result.
 It does not switch video modes or install interrupts.
-Run make adf to generate both images (building drivers if needed), or
-make minimig.card / make minimig-720p.card to build one driver. Override XDFTOOL to select a
-different xdftool executable.
+Run make adf to generate the image, or make minimig.card to assemble the
+driver. Override XDFTOOL to select a different xdftool executable.
 
 Driver tests on the simulated core
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -122,8 +98,8 @@ Driver tests on the simulated core
     make -C amiga_sw/rtg test
 
 This downloads missing headers using the normal dependency rules, then runs
-MMIO tests and both driver profiles (1024x768 and 1280x720). The test target
-does not rebuild or replace either driver or ADF. Select one profile with:
+MMIO tests and the driver's runtime raster selection. The test target
+leaves the driver and ADF untouched. Filter mode cases by raster with:
 
     make -C amiga_sw/rtg test TEST_PROFILE=1280x720
 
@@ -137,11 +113,10 @@ as a 68020 test ROM against the current RTG and Akiko Verilog modules. ROM
 and RAM responders are behavioral. The shared hardware/MMIO bench and its
 assembly test ROM are in ../../bench/rtg_hdmi/.
 
-Each driver profile checks 35 aligned, cropped, fallback and invalid mode cases
-in CLUT, RGB565 and RGB555, plus split limits for all vertical repeat factors.
-Checks include repeat selection, pixel clocks, blanking/sync values, display
-switching, viewport bounds, fetch length, aligned stride, native fallback and
-split-register writes with a nonzero origin. MMIO
+The driver tests check aligned, cropped and invalid modes in CLUT, RGB565
+and RGB555. Coverage includes the default and RTG720P profiles,
+uniform repeats, logical clocks, blanking/sync values, viewport
+bounds, fetch length, stride, native fallback and split-register writes. MMIO
 checks include ID reads, address decode, longword base/palette writes and
 register readback through the actual CPU bus handshake.
 
@@ -187,14 +162,18 @@ remains unavailable in RTG mode, however.)
 Version history (older sizing rules are historical)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+V1.17 fixes the monitor profile at startup and scales both axes equally.
+
+V1.16 selects either HDMI raster at run time in one driver.
+V1.15 requires the matching core with explicit bitmap stride.
+
 V1.14 replaces fixed source canvases with a driver-programmed viewport,
 adds 4x horizontal repetition, and supplies source fetch lengths separately
 from bitmap stride. Viewport bounds use 16-pixel units, with black borders
 and one-line split precision. Install the matching updated FPGA core.
 
-V1.13 adds the optional RTG_720P build profile. Default builds retain the
-1024x768 mode set and register layout. Use the matching FPGA raster and
-create the selected profile's exact source modes in Picasso96Mode.
+V1.13 introduced separate builds for each raster. The optional RTG_720P
+build flag selected 1280x720. V1.16 retired that flag.
 
 V1.12 keeps nonzero clock/timing values for unsupported resolutions, avoiding
 the previous zero-MHz rejection during mode editing. For nonzero dimensions
@@ -281,8 +260,8 @@ that reset does not clear the requested display or framebuffer registers.
 * Edit the monitor file's tooltypes, changing the BOARDTYPE tooltype
   to minimig then save the changes.
 
-* Optionally add a tooltype, VIDEOMEMORY=<n> to set the amount of used
-  video memory to <n> megabytes.
+* Optionally add VIDEOMEMORY=<n> to set the video memory in megabytes.
+  Add RTG720P for 1280x720 or omit it for 1024x768.
 
 * Copy the minimig.card file to libs:picasso96/
 

@@ -70,6 +70,7 @@ module minimig_virtual_top #(
 
 	// RTG control and RGB output
 	output wire           RTG_ENABLE,
+	output wire           RTG_MODE,
 	input wire            RTG_ACTIVE,
 	input wire            RTG_VIDEO_RESET,
 	output reg [23:0]     RTG_RGB,
@@ -402,6 +403,7 @@ generate
 
 			.rtg_active(RTG_ACTIVE),
 			.rtg_enable(RTG_ENABLE),
+			.rtg_mode(RTG_MODE),
 			.video_reset(RTG_VIDEO_RESET),
 			.frame_start_toggle(HDMI_FRAME_START),
 			.vblank_start_toggle(HDMI_VBLANK_START),
@@ -451,6 +453,7 @@ generate
 
 	end else begin : gen_no_rtg
 		assign RTG_ENABLE = 1'b0;
+		assign RTG_MODE = 1'b0;
 
 		assign rtg_irq_28 = 1'b0;
 		assign rtg_reg_ack = 1'b0;

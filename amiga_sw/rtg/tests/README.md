@@ -7,8 +7,8 @@ make -C amiga_sw/rtg test
 make -C amiga_sw/rtg test TEST_PROFILE=1280x720
 ```
 
-The default tests both profiles.
-It leaves both generated drivers and ADF files untouched. See the parent
+The default checks runtime selection of both rasters.
+It leaves the generated driver and ADF untouched. See the parent
 [driver README](../README) for dependencies, detailed coverage and limitations.
 
 Build and packaging checks are separate from the simulated-core suite:
@@ -17,23 +17,22 @@ Build and packaging checks are separate from the simulated-core suite:
 python3 amiga_sw/rtg/tests/test_build.py
 ```
 
-This rebuilds both profiles and ADFs, extracts and compares their driver,
-diagnostic and README files, checks distinct volume names, verifies no-op
-builds, and exercises DEBUG=1/0 rebuilds. It finishes with DEBUG=0 artifacts.
+This rebuilds the driver and ADF, extracts and compares the driver,
+diagnostic and README from the image, verifies no-op builds, and exercises
+DEBUG=1/0 rebuilds. It finishes with DEBUG=0 artifacts.
 Requires installed vasm, xdftool and the normal driver build dependencies.
 
 - `run.py`: translates the current TG68K wrapper/kernel once, runs the MMIO ROM
   with narrow RAM and the production small cache (D-cache and legacy write
   combining off/on, normal/overclock), then the Akiko/cache loop, followed by
-  driver callbacks for the requested profile(s).
+  driver callbacks for the requested raster cases.
 - `test_driver_fallback.py`: generates a 68020 ROM from real driver callbacks
-  and independent expected results for 35 cases in three formats. Also checks
-  minimum 320x192 source dimensions, sync widths, viewport bounds, source fetch length and vertical split limits
-  with a nonzero origin. Checks initial full-width stride and preservation of
-  wider bitmap pitch across SetDAC. Configuration checks inspect accepted
-  writes through a test-only RAM trace; the harness rejects reads of write-only
-  registers. Run standalone with `--rtg-720p` to
-  select that profile; default is 1024x768.
+  and independently computed expectations in three formats. Checks the default
+  and RTG720P monitor profiles, scaled clocks, equal repeat factors,
+  viewport geometry, source fetch length and split
+  precision. It checks full-width initial stride and preservation of wider
+  bitmap pitch across SetDAC. The harness traces writes to write-only
+  registers and rejects reads from them.
 - `sim_core.py`: assembles ROMs, generates the CPU model, and runs the shared
   real-RTL MMIO harness in `../../../bench/rtg_hdmi/`.
 - `archive/`: historical driver tests and ROM sources, preserved unchanged.
@@ -67,7 +66,7 @@ Examples without Make:
 python3 amiga_sw/rtg/tests/run.py
 python3 amiga_sw/rtg/tests/run.py --profile 1024x768
 python3 amiga_sw/rtg/tests/run.py --mmio-only
-python3 amiga_sw/rtg/tests/test_driver_fallback.py --rtg-720p
+python3 amiga_sw/rtg/tests/test_driver_fallback.py --profile 1280x720
 ```
 
 `--cpu-netlist /path/cpu.v` optionally reuses an existing GHDL translation.

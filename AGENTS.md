@@ -19,7 +19,7 @@ Run from the repository root:
 
 - `./fpga/icepi-zero/build.sh`: build the standard IcePi Zero project using Lattice Diamond and `grc`; use `build_xl.sh` for XL.
 - `./fpga/fleaohm/build.sh`: build the FleaOhm project.
-- `make -C amiga_sw/rtg`: assemble the driver and generate its transfer ADF. Requires installed vasm; missing headers download into `.deps/`. Add `RTG_720P=1` for the alternate raster.
+- `make -C amiga_sw/rtg` builds one driver and transfer ADF for runtime selection of either RTG raster. Requires installed vasm. Missing headers download into `.deps/`.
 - `make -C amiga_sw/rtg test`: simulate driver callbacks on TG68K/RTG hardware using GHDL and Icarus Verilog.
 - `python3 bench/rtg_hdmi/run.py`: run focused video regressions; longer cases use Verilator.
 - `make -C fw/ctrl_832 832OSDU0.bin`: build controller firmware using the EightThirtyTwo tools in the submodule; copy the resulting binary to the SD-card root.
@@ -33,6 +33,13 @@ Preserve indentation, tabs, line endings and HDL dialect. Separate functional ch
 ## Testing Guidelines
 
 Name HDL benches `*_tb.v` or `*_tb.sv`. Add behavior-focused regression coverage for changed interfaces, boundary conditions and reset/restart behavior. Keep driver tests in `amiga_sw/rtg/tests/` and firmware tests beside their firmware. Historical benches may target obsolete RTL. Simulation success does not establish FPGA timing closure: inspect the selected board's build and timing reports.
+
+## USB HID Host
+
+- The [`rtl/usb_hid_host` submodule](rtl/usb_hid_host/README.md) provides one host for both USB ports. Follow its [local AGENTS.md](rtl/usb_hid_host/AGENTS.md) for RTL, microcode and standalone tests. Keep submodule pointer updates tied to the integration change that requires them.
+- `rtl/host/cfide.vhd` integrates the host with `PORTS=2`, `FULL_SPEED=1` and `DUAL_ROM=1`. The host runs at 60 MHz and boots from `rtl/usb_hid_host/rom/usb_hid_host_rom.mem`. Preserve the controller-to-USB reset handshake that holds the host in reset during writes to the microcode RAM.
+- After editing `rom/ukp.s`, run `(cd rtl/usb_hid_host/rom && python3 asukp.py)` from the repository root. Keep the generated listing and memory image in sync. The raw `usb_hid_host_rom.bin` can be installed as `USBHID.BIN` at the SD-card root. The matching controller firmware reads it on the first successful SD mount, accepts 1–2,048 bytes, and pads the image to 2,048 bytes before uploading.
+- Run `python3 bench/usb_hid/run.py` for the controller-to-RAM upload regression. Use the submodule's tests for USB protocol and device-profile changes.
 
 ## Controller Firmware and Storage
 

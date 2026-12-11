@@ -51,19 +51,14 @@ def main():
                         overclock=True, akiko=True)
         if args.mmio_only:
             return
-        for profile in ('1024x768', '1280x720'):
-            if args.profile not in ('all', profile):
-                continue
-            print('Testing driver profile ' + profile, flush=True)
-            command = [sys.executable, str(Path(__file__).with_name('test_driver_fallback.py')),
-                       '--cpu-netlist', str(cpu), '--vasm', args.vasm]
-            if profile == '1280x720':
-                command.append('--rtg-720p')
-            for option in ('inc_asm', 'p96_private', 'p96_public'):
-                value = getattr(args, option)
-                if value is not None:
-                    command += ['--' + option.replace('_', '-'), str(value.resolve())]
-            run(*command)
+        print('Testing driver raster selection and repetition', flush=True)
+        command = [sys.executable, str(Path(__file__).with_name('test_driver_fallback.py')),
+                   '--cpu-netlist', str(cpu), '--vasm', args.vasm, '--profile', args.profile]
+        for option in ('inc_asm', 'p96_private', 'p96_public'):
+            value = getattr(args, option)
+            if value is not None:
+                command += ['--' + option.replace('_', '-'), str(value.resolve())]
+        run(*command)
     print('PASS: RTG simulated-core test suite', flush=True)
 
 

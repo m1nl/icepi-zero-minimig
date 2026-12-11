@@ -16,12 +16,9 @@ DEBUG_CONFIG := .deps/driver-debug.cfg
 TEST_PROFILE ?= all
 
 TARGET := minimig.card
-TARGET_720P := minimig-720p.card
 SOURCE := minimig.card.asm
 LISTFILE := minimig.card.lst
-LISTFILE_720P := minimig-720p.card.lst
 ADF := minimig-rtg.adf
-ADF_720P := minimig-rtg-720p.adf
 DIAGNOSTIC := rtgcheck
 LVO_FILES := $(addprefix .deps/lvo/,$(addsuffix _lib.i,exec intuition expansion graphics dos))
 INCLUDES := $(P96_PRIVATE)/boardinfo.i $(P96_PRIVATE)/settings.i \
@@ -29,8 +26,8 @@ INCLUDES := $(P96_PRIVATE)/boardinfo.i $(P96_PRIVATE)/settings.i \
             $(wildcard $(INC_ASM)/*/*.i) $(LVO_FILES)
 
 .PHONY: all adf deps clean test FORCE
-all: $(TARGET) $(TARGET_720P) $(DIAGNOSTIC) $(ADF) $(ADF_720P)
-adf: $(ADF) $(ADF_720P)
+all: $(TARGET) $(DIAGNOSTIC) $(ADF)
+adf: $(ADF)
 
 test: $(INCLUDES)
 	python3 tests/run.py --profile "$(TEST_PROFILE)" --vasm "$(AS)" \
@@ -40,10 +37,6 @@ test: $(INCLUDES)
 
 $(TARGET): $(SOURCE) Makefile $(INCLUDES) $(DEBUG_CONFIG)
 	$(AS) $(SOURCE) -o $@ -L $(LISTFILE) $(VASM_FLAGS) $(DEBUG_FLAGS) \
-		-I "$(INC_ASM)/" -I "$(P96_PRIVATE)/" -I "$(P96_PUBLIC)/" -I .deps/
-
-$(TARGET_720P): $(SOURCE) Makefile $(INCLUDES) $(DEBUG_CONFIG)
-	$(AS) $(SOURCE) -o $@ -L $(LISTFILE_720P) $(VASM_FLAGS) $(DEBUG_FLAGS) -DRTG_720P=1 \
 		-I "$(INC_ASM)/" -I "$(P96_PRIVATE)/" -I "$(P96_PUBLIC)/" -I .deps/
 
 # Rebuild when DEBUG changes, retaining the timestamp for unchanged options.
@@ -65,18 +58,11 @@ $(ADF): $(TARGET) $(DIAGNOSTIC) README Makefile
 		+ write "$(TARGET)" Libs/Picasso96/$(TARGET) + write "$(DIAGNOSTIC)" + write README
 	mv "$@.tmp.adf" "$@"
 
-$(ADF_720P): $(TARGET_720P) $(DIAGNOSTIC) README Makefile
-	$(XDFTOOL) -f "$@.tmp.adf" create + format MinimigRTG720p ofs \
-		+ makedir Libs + makedir Libs/Picasso96 \
-		+ write "$(TARGET_720P)" Libs/Picasso96/$(TARGET) + write "$(DIAGNOSTIC)" + write README
-	mv "$@.tmp.adf" "$@"
-
 .deps/lvo/%_lib.i: $(NDK_DIR)/Include/fd/%_lib.fd fd_to_lvo.py
 	python3 fd_to_lvo.py $< $@
 
 clean:
-	$(RM) $(TARGET) $(TARGET_720P) $(DIAGNOSTIC) $(LISTFILE) $(LISTFILE_720P) \
-		$(ADF) $(ADF_720P) $(ADF).tmp.adf $(ADF_720P).tmp.adf
+	$(RM) $(TARGET) $(DIAGNOSTIC) $(LISTFILE) $(ADF) $(ADF).tmp.adf
 
 # Grouped targets prevent duplicate downloads during parallel builds (GNU make 4.3+).
 DEFAULT_NDK := $(CURDIR)/.deps/NDK_3.9

@@ -15,6 +15,7 @@ module rtg_video #(
 
   input wire rtg_active,
   output reg rtg_enable,
+  output reg rtg_mode,
 
   input wire video_reset,
   input wire frame_start_toggle,
@@ -113,6 +114,7 @@ wire reg_write  = reg_access && reg_wr;
 wire irq_write = reg_write && reg_addr == 11'h10c;
 
 // $B80110: bit0 requests RTG instead of native video (read/write).
+//          bit1 selects 1280x720 instead of 1024x768 framing (write-only).
 // $B80112: first row of the secondary framebuffer; $7ff disables splitting.
 // $B80114: [1:0] horizontal, [3:2] vertical repetition, encoded factor minus one.
 // $B80116: explicit source stride in 16-byte bursts.
@@ -135,6 +137,7 @@ wire reg_resetn = resetn_sys && cpu_resetn;
 always @(posedge clk_sys or negedge reg_resetn) begin
   if (!reg_resetn) begin
     rtg_enable <= 0;
+    rtg_mode <= 0;
     split_line <= 11'h7ff;
     prescale <= 4'b0;
     stride <= 0;
@@ -146,7 +149,7 @@ always @(posedge clk_sys or negedge reg_resetn) begin
 
   end else if (reg_write) begin
     case (reg_addr)
-      11'h110: rtg_enable <= reg_d[0];
+      11'h110: {rtg_mode, rtg_enable} <= reg_d[1:0];
       11'h112: split_line <= reg_d[10:0];
       11'h114: prescale <= reg_d[3:0];
       11'h116: stride <= reg_d[11:0];

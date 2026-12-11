@@ -514,6 +514,7 @@ always @ (posedge sysclk) begin
 	endcase
 end
 
+reg hosturgent;
 reg hostatn;
 reg  [ 8-1:0] hostslot_cnt;
 
@@ -527,7 +528,8 @@ always @(posedge sysclk) begin
 	end
 
 	// Has the host been waiting an unreasonably long time?
-	hostatn <= (!(|hostslot_cnt) || hostinterrupt) && hostce && (slot2_type==IDLE || slot2_bank != 2'b00);
+    hosturgent <= !(|hostslot_cnt) || hostinterrupt;
+	hostatn    <= hosturgent && hostce && (slot2_type==IDLE || slot2_bank != 2'b00);
 end
 
 reg cpu_reservertg;

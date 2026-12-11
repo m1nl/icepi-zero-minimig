@@ -3,11 +3,11 @@ module rtg_register_tb;
     reg clk=0;always #5 clk=~clk;
     reg reset_n=0;
     reg [10:0] addr=0;reg [15:0] d=0;reg req=0,wr=0;
-    wire ack;wire [15:0] q;
+    wire ack, rtg_mode;wire [15:0] q;
     // Model the qualification supplied by TG68K, not by rtg_video itself.
     wire qualified_req=req && (addr[10] || addr[9:8]==2'b01);
     rtg_video dut (
-        .clk_sys(clk),.clk_rtg(clk),.resetn_sys(reset_n),.cpu_resetn(reset_n),.resetn_rtg(reset_n),.rtg_active(1'b0),.video_reset(1'b1),
+        .clk_sys(clk),.clk_rtg(clk),.resetn_sys(reset_n),.cpu_resetn(reset_n),.resetn_rtg(reset_n),.rtg_active(1'b0),.rtg_mode(rtg_mode),.video_reset(1'b1),
         .frame_start_toggle(1'b0),.vblank_start_toggle(1'b0),.pixel_request(1'b0),.frame_request(1'b0),.line_prepare(1'b0),
         .reg_addr(addr),.reg_wr(wr),.reg_req(qualified_req),.reg_d(d),.reg_ack(ack),.reg_q(q),
         .fetch_addr(),.fetch_req(),.fetch_pri(),.fetch_d(16'd0),.fetch_ack(1'b0),.fetch_fill(1'b0),
@@ -34,17 +34,28 @@ module rtg_register_tb;
     initial begin
         #12;reset_n=1;
         access(11'h110,0,0);
-        if(q!==0 || dut.rtg_enable!==0) $fatal(1,"reset must select native video");
+        if(q!==0 || dut.rtg_enable!==0 || rtg_mode!==0)
+            $fatal(1,"reset must select native video and 1024x768 RTG framing");
         access(11'h112,0,0);
         if(q!==16'h8321 || dut.split_line!==11'h7ff) $fatal(1,"reset must disable screen splitting");
         access(11'h114,0,0);
         if(q!==16'h8321 || dut.prescale!==0) $fatal(1,"reset must select 1x repetition");
         access(11'h116,0,0);
         if(q!==16'h8321 || dut.stride!==0) $fatal(1,"reset must clear explicit stride");
+        access(11'h122,1,16'h0001);
+        read_id(11'h122,16'h8321);
+        if(rtg_mode!==0 || dut.rtg_enable!==0) $fatal(1,"old raster address affected display control");
         // MMIO works while the selected pixel clock remains native/reset.
+        access(11'h110,1,16'hfffc);
+        if(rtg_mode!==0 || dut.rtg_enable!==0) $fatal(1,"reserved bits affected display control");
+        access(11'h110,1,16'h0002);
+        access(11'h110,0,0);
+        if(q!==0 || rtg_mode!==1 || dut.rtg_enable!==0) $fatal(1,"720p selection while disabled");
         access(11'h110,1,16'hffff);
         access(11'h110,0,0);
-        if(q!==1 || dut.rtg_enable!==1) $fatal(1,"RTG display enable/readback");
+        if(q!==1 || dut.rtg_enable!==1 || rtg_mode!==1) $fatal(1,"RTG enable and write-only raster bit");
+        access(11'h110,1,16'h0001);
+        if(rtg_mode!==0 || dut.rtg_enable!==1) $fatal(1,"1024x768 selection while enabled");
         access(11'h112,1,16'd384);
         access(11'h112,0,0);
         if(q!==16'h8321 || dut.split_line!==384) $fatal(1,"RTG split row write-only control");
@@ -55,7 +66,7 @@ module rtg_register_tb;
         access(11'h116,0,0);
         if(q!==16'h8321 || dut.stride!==128) $fatal(1,"RTG stride write-only control");
         access(11'h110,1,16'hfffe);
-        if(dut.rtg_enable!==0) $fatal(1,"native display selection");
+        if(dut.rtg_enable!==0 || rtg_mode!==1) $fatal(1,"display selection affected the raster");
         // $B80100 primary base, $B80104 format, $B80108 secondary base.
         access(11'h100,1,16'h0123);
         if(dut.rtg_base!==0) $fatal(1,"partially written base became visible");
@@ -98,10 +109,10 @@ module rtg_register_tb;
         @(negedge clk);addr=11'h200;
         @(posedge clk);#1;if(ack) $fatal(1,"audio incorrectly claimed by RTG");
         @(negedge clk);req=0;
-        access(11'h110,1,1);
+        access(11'h110,1,3);
         @(negedge clk);reset_n=0;
         @(posedge clk);#1;
-        if(dut.rtg_enable!==0 || dut.split_line!==11'h7ff) $fatal(1,"reset must restore native defaults");
-        $display("PASS: compact RTG display/split/repeat/stride/viewport registers, ID, held transactions and C2P isolation");$finish;
+        if(dut.rtg_enable!==0 || rtg_mode!==0 || dut.split_line!==11'h7ff) $fatal(1,"reset must restore native defaults");
+        $display("PASS: compact RTG display/raster/split/repeat/stride/viewport registers, ID, held transactions and C2P isolation");$finish;
     end
 endmodule

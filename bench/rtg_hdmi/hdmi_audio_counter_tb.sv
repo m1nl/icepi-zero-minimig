@@ -14,7 +14,7 @@ module hdmi_audio_counter_case #(
     wire sample_en;
 
     hdmi #(.AUDIO_BIT_WIDTH(16), .AUDIO_RATE(AUDIO_HZ), .RTG_VIDEO_RATE(RTG_HZ)) dut (
-        .clk_pixel(clk), .clk_pixel_x5(clk), .reset(reset), .rtg_en(rtg),
+        .clk_pixel(clk), .clk_pixel_x5(clk), .reset(reset), .rtg_en(rtg), .rtg_mode(1'b0),
         .pal_mode(1'b1), .long_frame(1'b1), .interlace(1'b0),
         .screen_mode(2'd0), .offset_x(8'd0), .offset_y(7'd0),
         .hsync_in(1'b1), .vsync_in(1'b1), .rgb(24'd0),
