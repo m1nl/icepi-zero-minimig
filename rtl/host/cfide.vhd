@@ -182,6 +182,16 @@ signal spi_wait : std_logic;
 signal spi_wait_d : std_logic;
 signal spi_ready : std_logic;
 signal spi_idle_clock : std_logic;
+signal spi_write_req : std_logic;
+signal spi_write_accept : std_logic;
+signal spi_data_reg : std_logic;
+signal spi_div_enable : std_logic;
+signal spi_div_load : std_logic;
+signal spi_div_dec : unsigned(8 downto 0);
+
+-- Keep bus qualification out of the divider carry chain.
+attribute syn_keep : boolean;
+attribute syn_keep of spi_div_dec, spi_div_load, spi_div_enable : signal is true;
 
 signal tick_in_t : std_logic;
 signal tick_in_r : std_logic;
@@ -667,6 +677,20 @@ spi_reload <= spi_speed + 4 when spimux=1 and scs(1)='1' else spi_speed;
 spi_reload_zero <= '1' when spi_reload=0 and spi_div(0)='0' else '0';
 
 spi_ready <= '1' when sd_busy='0' and (spi_idle_clock='0' or wr='0' or (sck='0' and spi_div_zero='1')) else '0';
+spi_write_req <= spi_select and req and not ack and wr;
+spi_write_accept <= spi_write_req and spi_ready;
+spi_data_reg <= '1' when addr(3 downto 2)="00" else '0';
+
+-- An accepted DATA write reloads the divider. Other writes hold its phase.
+-- With no accepted write, terminal count takes priority over spi_wait.
+spi_div_enable <= spi_data_reg when spi_write_accept='1' else
+                  spi_div_zero or not spi_wait;
+
+-- Free-running writes can only be accepted at terminal count. Only a
+-- non-idle DATA write can force an early reload, independent of SCK.
+spi_div_load <= spi_div_zero or
+                (spi_write_req and spi_data_reg and not sd_busy and not spi_idle_clock);
+spi_div_dec <= spi_div - 1;
 
 PROCESS (sysclk, reset_n, scs, sd_di, sd_dimm) BEGIN
 	IF scs(1)='0' and (havespirtc/=1 or scs(7)='0') THEN
@@ -698,7 +722,21 @@ PROCESS (sysclk, reset_n, scs, sd_di, sd_dimm) BEGIN
 			spi_wait<='0';
 		end if;
 
-		IF spi_select='1' AND req='1' and ack='0' and wr='1' AND spi_ready='1' THEN	 --SD write
+		if spi_div_enable='1' then
+			if spi_div_load='1' then
+				spi_div(8 downto 1) <= spi_reload;
+				spi_div_zero <= spi_reload_zero;
+			else
+				spi_div <= spi_div_dec;
+				if spi_div=1 then
+					spi_div_zero <= '1';
+				else
+					spi_div_zero <= '0';
+				end if;
+			end if;
+		end if;
+
+		IF spi_write_accept='1' THEN
 			case addr(3 downto 2) is
 				when "10" => -- 8
 					spi_speed <= unsigned(d(7 downto 0));
@@ -730,8 +768,6 @@ PROCESS (sysclk, reset_n, scs, sd_di, sd_dimm) BEGIN
 					if scs(1)='1' THEN -- Wait for io component to propagate signals.
 						spi_wait<='1'; -- Only wait if SPI needs to go through the MUX
 					end if;
-					spi_div(8 downto 1) <= spi_reload;
-					spi_div_zero <= spi_reload_zero;
 					IF scs(6)='1' THEN		-- SPI direkt Mode
 						shiftcnt <= "10111111111111";
 						sd_out <= X"FFFF";
@@ -748,8 +784,6 @@ PROCESS (sysclk, reset_n, scs, sd_di, sd_dimm) BEGIN
 				if scs(1)='1' THEN -- Wait for io component to propagate signals.
 					spi_wait<='1'; -- Only wait if SPI needs to go through the MUX
 				end if;
-				spi_div(8 downto 1) <= spi_reload;
-				spi_div_zero <= spi_reload_zero;
 				IF sd_busy='1' THEN
 					IF sck='0' THEN
 						IF shiftcnt(12 downto 0)/="0000000000000" THEN
@@ -765,13 +799,6 @@ PROCESS (sysclk, reset_n, scs, sd_di, sd_dimm) BEGIN
 					sck <= not sck;
 					sd_out <= (others=>'1'); -- no command start bit on idle MOSI
 					-- Do not shift receive data: idle clocks must not overwrite RDSPI.
-				end if;
-			elsif spi_wait='0' then
-				spi_div <= spi_div-1;
-				if spi_div=1 then
-					spi_div_zero <= '1';
-				else
-					spi_div_zero <= '0';
 				end if;
 			end if;
 		end if;
