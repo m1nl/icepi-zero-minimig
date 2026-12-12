@@ -76,10 +76,12 @@ reg  [ 2-1:0] sdr_sm_state;
 // state signals
 reg           cpu_acked;
 reg           cpu_cache_ack;
-reg  [11-1:0] cpu_sm_adr_i;
-reg  [11-1:0] cpu_sm_adr_d;
-wire [11-1:0] cpu_sm_adr_next_i = { cpu_sm_adr_i[10:3], cpu_sm_adr_i[2:0] + 2'b01 };
-wire [11-1:0] cpu_sm_adr_next_d = { cpu_sm_adr_d[10:3], cpu_sm_adr_d[2:0] + 2'b01 };
+// Sample the request and its controls on the original address edge.
+// Select the data RAM address from registered sources before the next edge.
+reg  [10:0]   local_adr_i, local_adr_d, exit_adr;
+reg           adr_cs, adr_restore;
+reg           adr_can_restore, adr_wait, adr_release, adr_reselected;
+wire [10:0]   cpu_sm_adr_i, cpu_sm_adr_d;
 reg           cpu_sm_itag_we;
 reg           cpu_sm_dtag_we;
 reg           cpu_sm_iram0_we;
@@ -237,6 +239,14 @@ wire          cacheline_hit_d = cpu_dr && cc_en && !cache_inhibit && addr_prefix
 wire [11-1:0] cacheline_sm_adr_d = {cacheline_adr_d[11:2], 1'b0};
 wire [11-1:0] cacheline_sm_adr_i = {cacheline_adr_i[11:2], 1'b0};
 
+// A restore never advances the prediction, so the saved pointers still
+// contain the required addresses after the edge. WAIT uses them while selected.
+wire use_prediction = (adr_can_restore && adr_restore) || (adr_wait && adr_cs);
+// FILL2 and FILLW keep the local burst address until they can exit.
+wire use_exit = adr_reselected || (adr_release && !adr_cs);
+assign cpu_sm_adr_i = use_prediction ? cacheline_sm_adr_i : use_exit ? exit_adr : local_adr_i;
+assign cpu_sm_adr_d = use_prediction ? cacheline_sm_adr_d : use_exit ? exit_adr : local_adr_d;
+
 //// params ////
 
 // cpu-side state machine
@@ -357,6 +367,14 @@ always @ (posedge clk, negedge rstn) begin
 
     cache_init_done_seen <= #1 1'b0;
   end else begin
+    exit_adr <= #1 cpu_adr[11:1];
+    adr_cs <= #1 cpu_cs;
+    adr_restore <= #1 cpu_restore;
+    adr_can_restore <= #1 1'b0;
+    adr_wait <= #1 1'b0;
+    adr_release <= #1 1'b0;
+    adr_reselected <= #1 1'b0;
+
     // default values
     sdr_read_req    <= #1 1'b0;
     cpu_sm_itag_we  <= #1 1'b0;
@@ -396,13 +414,10 @@ always @ (posedge clk, negedge rstn) begin
         cpu_pair <= #1 pair_cand;
         cpu_adr_l <= cpu_adr;
         cpu_adr_blk_ptr <= #1 cpu_adr_blk;
-        if (cpu_restore) begin
-          cpu_sm_adr_i <= #1 cacheline_sm_adr_i;
-          cpu_sm_adr_d <= #1 cacheline_sm_adr_d;
-        end else begin
-          cpu_sm_adr_i <= #1 {cpu_adr_idx, cpu_adr_blk};
-          cpu_sm_adr_d <= #1 {cpu_adr_idx, cpu_adr_blk};
-        end
+        // Preserve the original address through WAIT_LOWORD and WRITE_32BIT.
+        local_adr_i <= #1 cpu_adr[11:1];
+        local_adr_d <= #1 cpu_adr[11:1];
+        adr_can_restore <= #1 1'b1;
         level1_i <= cpu_ir;
 
         // Prepare the predicted word in parallel with the hit check.
@@ -513,13 +528,13 @@ always @ (posedge clk, negedge rstn) begin
         sdr_write_req <= !sdr_write_req;
         // on hit update cache, on miss no update neccessary; tags don't get updated on writes
         if (itag0_match || itag1_match) begin
-          cpu_sm_adr_i <= #1 {cpu_adr_idx_l, cpu_adr_blk_l};
+          local_adr_i <= #1 {cpu_adr_idx_l, cpu_adr_blk_l};
           cacheline_ready_i <= #1 0;
-        end else cpu_sm_adr_i <= #1 cacheline_sm_adr_i;
+        end else local_adr_i <= #1 cacheline_sm_adr_i;
         if (dtag0_match || dtag1_match) begin
-          cpu_sm_adr_d <= #1 {cpu_adr_idx_l, cpu_adr_blk_l};
+          local_adr_d <= #1 {cpu_adr_idx_l, cpu_adr_blk_l};
           cacheline_ready_d <= #1 0;
-        end else cpu_sm_adr_d <= #1 cacheline_sm_adr_d;
+        end else local_adr_d <= #1 cacheline_sm_adr_d;
         cpu_sm_bs <= #1 cpu_pair ? 4'b1111 :
           (cpu_adr_blk_ptr[0] ? {cpu_bs_l, 2'b00} : {2'b00, cpu_bs_l});
         cpu_sm_mem_dat_w <= #1 (unaligned_write_combine && !cpu_pair) ?
@@ -539,7 +554,7 @@ always @ (posedge clk, negedge rstn) begin
           cacheline_valid_i <= #1 1'b1;
           cacheline_ready_i <= #1 1'b0;
           cacheline_adr_i <= #1 {cpu_adr[25:4], cpu_adr[3:2] + ((pair_cand || cpu_adr[1]) ? 2'd1 : 2'd0)};
-          cpu_sm_adr_i <= #1 {cpu_adr_idx, cpu_adr_blk};
+          local_adr_i <= #1 {cpu_adr_idx, cpu_adr_blk};
           // prepare data for tag
           cpu_sm_tag_dat_w <= #1 {!(itag0_valid && itag0_match), itram_cpu_dat_r[30:0]};
           // Prepare return data independently of hit/ACK qualification.
@@ -550,12 +565,12 @@ always @ (posedge clk, negedge rstn) begin
             cpu_dat_r <= (pair_cand || cpu_adr[1]) ? idram1_cpu_dat_r[31:16] : idram1_cpu_dat_r[15:0];
             cpu_dat_r_hi <= #1 idram1_cpu_dat_r[15:0];
           end
-        end else cpu_sm_adr_i <= #1 cacheline_sm_adr_i;
+        end else local_adr_i <= #1 cacheline_sm_adr_i;
         if (level1_d && data_cache) begin
           cacheline_valid_d <= #1 1'b1;
           cacheline_ready_d <= #1 1'b0;
           cacheline_adr_d <= #1 {cpu_adr[25:4], cpu_adr[3:2] + ((pair_cand || cpu_adr[1]) ? 2'd1 : 2'd0)};
-          cpu_sm_adr_d <= #1 {cpu_adr_idx, cpu_adr_blk};
+          local_adr_d <= #1 {cpu_adr_idx, cpu_adr_blk};
           // prepare data for tag
           cpu_sm_tag_dat_w <= #1 {!(dtag0_valid && dtag0_match), dtram_cpu_dat_r[30:0]};
           // Prepare return data independently of hit/ACK qualification.
@@ -566,7 +581,7 @@ always @ (posedge clk, negedge rstn) begin
             cpu_dat_r <= (pair_cand || cpu_adr[1]) ? ddram1_cpu_dat_r[31:16] : ddram1_cpu_dat_r[15:0];
             cpu_dat_r_hi <= #1 ddram1_cpu_dat_r[15:0];
           end
-        end else cpu_sm_adr_d <= #1 cacheline_sm_adr_d;
+        end else local_adr_d <= #1 cacheline_sm_adr_d;
         if (cpu_cs)
            cpu_sm_state <= CPU_SM_WAIT;
         else begin
@@ -611,15 +626,14 @@ always @ (posedge clk, negedge rstn) begin
         end
       end
       CPU_SM_WAIT : begin
+        local_adr_i <= #1 cpu_adr[11:1];
+        local_adr_d <= #1 cpu_adr[11:1];
+        adr_wait <= #1 1'b1;
         if (cpu_cs) begin
           cacheline_ready_i <= #1 cacheline_valid_i;
           cacheline_ready_d <= #1 cacheline_valid_d;
-          cpu_sm_adr_i <= #1 cacheline_sm_adr_i;
-          cpu_sm_adr_d <= #1 cacheline_sm_adr_d;
           cpu_sm_state <= #1 CPU_SM_WAIT;
         end else begin
-          cpu_sm_adr_i <= #1 {cpu_adr_idx, cpu_adr_blk};
-          cpu_sm_adr_d <= #1 {cpu_adr_idx, cpu_adr_blk};
           cpu_sm_state <= #1 CPU_SM_IDLE;
         end
       end
@@ -682,26 +696,26 @@ always @ (posedge clk, negedge rstn) begin
           end
           if (!cpu_cs) cpu_acked <= #1 1'b1;
           // cache line fill 2nd...8th word
-          if (level1_i) cpu_sm_adr_i[2:0] <= #1 cpu_sm_adr_next_i[2:0];
-          if (level1_d) cpu_sm_adr_d[2:0] <= #1 cpu_sm_adr_next_d[2:0];
+          if (level1_i) local_adr_i[2:0] <= #1 local_adr_i[2:0] + 3'd1;
+          if (level1_d) local_adr_d[2:0] <= #1 local_adr_d[2:0] + 3'd1;
           cpu_sm_bs <= #1 ~cpu_sm_bs;
           cpu_sm_iram0_we <= #1  cpu_sm_ilru &&  cpu_sm_id;
           cpu_sm_iram1_we <= #1 !cpu_sm_ilru &&  cpu_sm_id;
           cpu_sm_dram0_we <= #1  cpu_sm_dlru && !cpu_sm_id;
           cpu_sm_dram1_we <= #1 !cpu_sm_dlru && !cpu_sm_id;
-        end else if (!cpu_cs | cpu_acked) begin
-          if (cpu_restore) begin
-            cpu_sm_adr_i <= #1 cacheline_sm_adr_i;
-            cpu_sm_adr_d <= #1 cacheline_sm_adr_d;
-          end else begin
-            cpu_sm_adr_i <= #1 {cpu_adr_idx, cpu_adr_blk};
-            cpu_sm_adr_d <= #1 {cpu_adr_idx, cpu_adr_blk};
+        end else begin
+          // Hold until CS drops unless it dropped earlier in this burst.
+          adr_can_restore <= #1 1'b1;
+          adr_release <= #1 1'b1;
+          adr_reselected <= #1 cpu_acked;
+          if (!cpu_cs | cpu_acked) begin
+            cpu_sm_state <= #1 CPU_SM_IDLE;
+            cpu_adr_blk_ptr <= #1 cpu_adr_blk; // if CS already activated during fill
           end
-          cpu_sm_state <= #1 CPU_SM_IDLE;
-          cpu_adr_blk_ptr <= #1 cpu_adr_blk; // if CS already activated during fill
         end
       end
       CPU_SM_FILLW : begin
+        adr_release <= #1 1'b1;
         // Even inhibited reads must collect both beats before accepting a pair.
         cacheline_ready_i <= cacheline_valid_i;
         cacheline_ready_d <= cacheline_valid_d;
@@ -713,8 +727,6 @@ always @ (posedge clk, negedge rstn) begin
         if (cpu_cs) begin
           cpu_sm_state <= #1 CPU_SM_FILLW;
         end else begin
-          cpu_sm_adr_i <= #1 {cpu_adr_idx, cpu_adr_blk};
-          cpu_sm_adr_d <= #1 {cpu_adr_idx, cpu_adr_blk};
           cpu_sm_state <= #1 CPU_SM_IDLE;
         end
       end
