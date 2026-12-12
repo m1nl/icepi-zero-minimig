@@ -221,6 +221,9 @@ wire          sdr_dtag_lru;
 wire          sdr_dtag0_valid;
 wire          sdr_dtag1_valid;
 
+// The two-bit word index wraps within the current 16-byte line.
+wire [1:0] next_line_word = cpu_adr[3:2] + ((pair_cand || cpu_adr[1]) ? 2'd1 : 2'd0);
+
 reg  [26-1:2] cacheline_adr_i;
 reg           cacheline_valid_i;
 reg           cacheline_ready_i;
@@ -451,12 +454,10 @@ always @ (posedge clk, negedge rstn) begin
         end
 
         if (cpu_cs && addr_prefix_match) begin
-          // speculatively move cacheline pointer to next word
+          // A fast hit already matches [25:4]. READ installs the full prediction on a miss.
           if (!cpu_we) begin
-            if (cpu_ir) cacheline_adr_i <=
-                #1 {cpu_adr[25:4], cpu_adr[3:2] + ((pair_cand || cpu_adr[1]) ? 2'd1 : 2'd0)};
-            if (cpu_dr) cacheline_adr_d <=
-                #1 {cpu_adr[25:4], cpu_adr[3:2] + ((pair_cand || cpu_adr[1]) ? 2'd1 : 2'd0)};
+            if (cpu_ir) cacheline_adr_i[3:2] <= #1 next_line_word;
+            if (cpu_dr) cacheline_adr_d[3:2] <= #1 next_line_word;
           end
           if (cpu_we) begin
             if (sdr_write_req == sdr_write_ack) begin
@@ -560,7 +561,7 @@ always @ (posedge clk, negedge rstn) begin
         if (level1_i) begin
           cacheline_valid_i <= #1 1'b1;
           cacheline_ready_i <= #1 1'b0;
-          cacheline_adr_i <= #1 {cpu_adr[25:4], cpu_adr[3:2] + ((pair_cand || cpu_adr[1]) ? 2'd1 : 2'd0)};
+          cacheline_adr_i <= #1 {cpu_adr[25:4], next_line_word};
           local_adr_i <= #1 {cpu_adr_idx, cpu_adr_blk};
           // prepare data for tag
           cpu_sm_tag_dat_w <= #1 {!(itag0_valid && itag0_match), itram_cpu_dat_r[30:0]};
@@ -576,7 +577,7 @@ always @ (posedge clk, negedge rstn) begin
         if (level1_d && data_cache) begin
           cacheline_valid_d <= #1 1'b1;
           cacheline_ready_d <= #1 1'b0;
-          cacheline_adr_d <= #1 {cpu_adr[25:4], cpu_adr[3:2] + ((pair_cand || cpu_adr[1]) ? 2'd1 : 2'd0)};
+          cacheline_adr_d <= #1 {cpu_adr[25:4], next_line_word};
           local_adr_d <= #1 {cpu_adr_idx, cpu_adr_blk};
           // prepare data for tag
           cpu_sm_tag_dat_w <= #1 {!(dtag0_valid && dtag0_match), dtram_cpu_dat_r[30:0]};
