@@ -876,13 +876,14 @@ begin
 		signal usbreset_sync1 : std_logic;
 		signal usbreset_sync2 : std_logic;
 
-		constant USB_IMAGE_SIZE : natural := 2048;
+		signal upload_pending : std_logic;
 		signal upload_begin, upload_run : std_logic;
 		signal upload_hold : std_logic := '0';
 		signal upload_reset_usb : std_logic_vector(1 downto 0) := "00";
 		signal upload_reset_seen : std_logic := '0';
 		signal upload_reset_sys : std_logic_vector(1 downto 0);
 		signal upload_count : unsigned(11 downto 0);
+		signal upload_complete : std_logic;
 		signal upload_write : std_logic;
 		signal upload_clear_pending, upload_inc_pending : std_logic;
 
@@ -1012,18 +1013,23 @@ begin
 			rom_b_clk => sysclk
 		);
 
-		upload_begin <= '1' when usb_load_select='1' and req='1' and wr='1' and
-			addr(2)='0' and d(7 downto 0)=x"01" else '0';
-		upload_run <= '1' when usb_load_select='1' and req='1' and wr='1' and
-			addr(2)='0' and d(7 downto 0)=x"02" and upload_count=USB_IMAGE_SIZE else '0';
+		-- The counter stops at 2048. Its low 11 bits address the microcode RAM.
+		upload_complete <= upload_count(11);
+
+		-- Only CONTROL bits 1..0 select a command. DATA uses the full byte.
+		upload_begin <= '1' when upload_pending='1' and req='1' and
+			addr(2)='0' and d(1 downto 0)="01" else '0';
+		upload_run <= '1' when upload_pending='1' and req='1' and
+			addr(2)='0' and d(1 downto 0)="10" and upload_complete='1' else '0';
 
 		-- Wait for USB to sample reset on BEGIN and release it on RUN.
 		-- DATA writes commit on the same sysclk edge that returns the bus ACK.
-		usb_load_ack <= (upload_reset_sys(1) and upload_hold) when upload_begin='1' else
+		usb_load_ack <= '0' when upload_pending='0' else
+			(upload_reset_sys(1) and upload_hold) when upload_begin='1' else
 			not (upload_reset_sys(1) or upload_hold) when upload_run='1' else '1';
-		upload_write <= '1' when reset_n='1' and usb_load_select='1' and req='1' and
-			wr='1' and ack='0' and addr(2)='1' and upload_hold='1' and
-			upload_reset_sys(1)='1' and upload_count<USB_IMAGE_SIZE else '0';
+		upload_write <= '1' when reset_n='1' and upload_pending='1' and req='1' and
+			ack='0' and addr(2)='1' and upload_hold='1' and
+			upload_reset_sys(1)='1' and upload_complete='0' else '0';
 
 		process (sysclk)
 		begin
@@ -1043,11 +1049,15 @@ begin
 		begin
 			if reset_n='0' then
 				upload_count <= (others => '0');
+				upload_pending <= '0';
 				upload_clear_pending <= '0';
 				upload_inc_pending <= '0';
 				upload_reset_sys <= "00";
 			elsif rising_edge(sysclk) then
 				upload_reset_sys <= upload_reset_sys(0) & upload_reset_seen;
+
+				-- The bridge holds the address and data until ACK for both CONTROL and DATA.
+				upload_pending <= usb_load_select and req and wr;
 
 				-- The bridge waits for ACK to drop before issuing another request.
 				-- Update the pointer one sysclk after BEGIN or a committed RAM write.

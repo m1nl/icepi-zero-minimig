@@ -64,11 +64,15 @@ module firmware_upload_tb;
   end
 
   task automatic write_reg(input reg [31:0] address, input reg [31:0] value);
-    addr = address[31:2];
-    data = value;
-    req  = 1;
+    integer writes_before;
+    writes_before = writes;
+    addr          = address[31:2];
+    data          = value;
+    req           = 1;
     @(negedge sysclk);
-    if (address == DATA && ack !== 1'b1) $fatal(1, "DATA did not acknowledge on the first sysclk edge");
+    if (ack !== 1'b0 || writes != writes_before) $fatal(1, "Early loader ACK or RAM write");
+    @(negedge sysclk);
+    if (address == DATA && ack !== 1'b1) $fatal(1, "Missing DATA ACK on the second sysclk edge");
     while (ack !== 1'b1) @(negedge sysclk);
     req = 0;
     do @(negedge sysclk); while (ack !== 1'b0);
@@ -85,6 +89,31 @@ module firmware_upload_tb;
       default: image_byte = 8'(address ^ (address >> 8));
     endcase
   endfunction
+
+  task automatic upload_image(input reg [31:0] begin_cmd, input reg [31:0] run_cmd);
+    integer writes_before;
+    writes_before = writes;
+    write_reg(CONTROL, begin_cmd);
+    if (`HOST.reset !== 1'b1) $fatal(1, "BEGIN acknowledged before USB reset");
+    for (integer index = 0; index < 2047; index++) write_reg(DATA, {24'd0, image_byte(index)});
+    write_reg(CONTROL, run_cmd);
+    if (`HOST.reset !== 1'b1) $fatal(1, "RUN accepted one byte early");
+    write_reg(DATA, {24'd0, image_byte(2047)});
+    if (writes != writes_before + 2048) $fatal(1, "Incorrect upload write count");
+    write_reg(DATA, 32'hff);
+    if (writes != writes_before + 2048) $fatal(1, "Write past end of RAM");
+    for (integer index = 0; index < 2048; index++)
+      if (`HOST.dual_rom.rom.mem[index] !== image_byte(index)) $fatal(1, "Wrong byte at address %0d", index);
+
+    // Neither reserved opcode may release reset or restart the upload.
+    write_reg(CONTROL, 0);
+    write_reg(CONTROL, 3);
+    if (`HOST.reset !== 1'b1) $fatal(1, "Reserved command released USB reset");
+    write_reg(CONTROL, run_cmd);
+    if (`HOST.reset !== 1'b0) $fatal(1, "RUN acknowledged before USB reset release");
+    repeat (30) @(negedge usbclk);
+    if (`HOST.typ_next[2:0] !== 3'd1) $fatal(1, "Host did not execute the uploaded image");
+  endtask
 
   initial begin
     #1 reset_n = 0;
@@ -107,17 +136,8 @@ module firmware_upload_tb;
     repeat (8) @(negedge sysclk);
     if (`HOST.reset !== 1'b1) $fatal(1, "Reset released an incomplete image");
 
-    write_reg(CONTROL, 1);
-    for (integer index = 0; index < 2048; index++) write_reg(DATA, {24'd0, image_byte(index)});
-    if (writes != 2049) $fatal(1, "ACK before commit or incorrect write count: %0d", writes);
-    write_reg(DATA, 32'hff);
-    if (writes != 2049) $fatal(1, "Write past end of RAM");
-    for (integer index = 0; index < 2048; index++)
-    if (`HOST.dual_rom.rom.mem[index] !== image_byte(index)) $fatal(1, "Wrong byte at address %0d", index);
-
-    write_reg(CONTROL, 2);
-    repeat (30) @(negedge usbclk);
-    if (`HOST.reset !== 1'b0 || `HOST.typ_next[2:0] !== 3'd1) $fatal(1, "Host did not execute the uploaded image");
+    upload_image(1, 2);
+    upload_image(32'hfd, 32'hfe);
     $display("PASS USB firmware upload across sysclk and usbclk");
     $finish;
   end
