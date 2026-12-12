@@ -98,6 +98,9 @@ architecture rtl of minimig_flea_e5_top is
 	constant RTG_POLARITY_INVERT     : std_logic_vector(1 downto 0) := "11";
 	constant RTG_CEA_MODE            : natural := 0;
 
+-- Optional analog audio output
+	constant USE_ANALOG_AUDIO	:	boolean := true;
+
 -- SPI signals
 	signal led_power	:	std_logic;
 
@@ -235,6 +238,7 @@ port map (
 
 virtual_top : component minimig_virtual_top
 generic map (
+	clk_28_hz => amiga_clk_28_hz,
 	hostonly => 0,
 	debug => 0,
 	spimux => 0,
@@ -367,7 +371,7 @@ genvideo: block
 		IT_CONTENT	:	std_logic := '1';
 		DVI_OUTPUT	:	std_logic := '0';
 		RTG_REQUEST_LEAD	:	integer := 3;
-		VIDEO_RATE	:	integer := 28571400;
+		VIDEO_RATE	:	integer := amiga_clk_28_hz;
 		RTG_VIDEO_RATE	:	integer := 66000000;
 		AUDIO_RATE	:	integer := 48000;
 		AUDIO_BIT_WIDTH	:	integer := 16;
@@ -518,7 +522,7 @@ begin
 
 	hdmi_inst : component hdmi
 	generic map (
-		VIDEO_RATE => 28600000,
+		VIDEO_RATE => amiga_clk_28_hz,
 		RTG_VIDEO_RATE => RTG_PIXEL_HZ,
 		RTG_FRAME_WIDTH => std_logic_vector(to_unsigned(RTG_FRAME_WIDTH, 11)),
 		RTG_FRAME_HEIGHT => std_logic_vector(to_unsigned(RTG_FRAME_HEIGHT, 10)),
@@ -580,39 +584,40 @@ begin
 	lvds_dp <= tmds_clock & tmds;
 end block;
 
-genaudio	:	block
-	signal DAC_L	:	std_logic;
-	signal DAC_R	:	std_logic;
+genaudio : if USE_ANALOG_AUDIO generate
+	analog_audio : block
+		signal DAC_L	:	std_logic;
+		signal DAC_R	:	std_logic;
 
-	component hybrid_pwm_sd
-		PORT
+		component hybrid_pwm_sd
+			PORT
+			(
+				clk	:	 in std_logic;
+				terminate	:	in std_logic := '0';
+				d_l	:	 in std_logic_vector(15 downto 0);
+				q_l	:	 out std_logic;
+				d_r	:	 in std_logic_vector(15 downto 0);
+				q_r	:	 out std_logic
+			);
+		end component;
+	begin
+		-- Dedicated E5 audio outputs
+		Audio_R <= DAC_R;
+		Audio_L <= DAC_L;
+
+		audiosd : component hybrid_pwm_sd
+		PORT map
 		(
-			clk	:	 in std_logic;
-			terminate	:	in std_logic:='0';
-			d_l	:	 in std_logic_vector(15 downto 0);
-			q_l	:	 out std_logic;
-			d_r	:	 in std_logic_vector(15 downto 0);
-			q_r	:	 out std_logic
+			clk => clk_sys,
+			terminate => '0',
+			d_l(15) => not paula_audio_l(15),
+			d_l(14 downto 0) => paula_audio_l(14 downto 0),
+			q_l => DAC_L,
+			d_r(15) => not paula_audio_r(15),
+			d_r(14 downto 0) => paula_audio_r(14 downto 0),
+			q_r => DAC_R
 		);
-	END component;
-
-begin
-	-- Audio output mapped to GPIO header
-	Audio_R <= DAC_R;
-	Audio_L <= DAC_L;
-
-	audiosd : component hybrid_pwm_sd
-	PORT map
-	(
-		clk => clk_sys,
-		terminate => '0',
-		d_l(15) => not paula_audio_l(15),
-		d_l(14 downto 0) => paula_audio_l(14 downto 0),
-		q_l => DAC_L,
-		d_r(15) => not paula_audio_r(15),
-		d_r(14 downto 0) => paula_audio_r(14 downto 0),
-		q_r => DAC_R
-	);
-end block;
+	end block;
+end generate;
 
 end architecture;

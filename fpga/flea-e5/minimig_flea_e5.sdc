@@ -5,9 +5,9 @@ define_attribute {v:DCSC} syn_tpd1 {CLK0->DCSOUT=0}
 define_attribute {v:DCSC} syn_tpd2 {CLK1->DCSOUT=0}
 
 create_clock -name {clk} -period 125 [get_ports {clk}]
-create_clock -name {clk_sys} -period 8.741258741 [get_nets {virtual_top.amiga_clk.clk_114}]
-create_clock -name {clk_28m} -period 34.965034965 [get_nets {virtual_top.amiga_clk.clk_28}]
-create_clock -name {clk_142m} -period 6.993006993 [get_nets {virtual_top.amiga_clk.clk_142}]
+create_clock -name {clk_sys} -period 8.741258741 [get_pins {virtual_top.amiga_clk.amiga_clk_i.clk0.PLL_inst.CLKOS}]
+create_clock -name {clk_28m} -period 34.965034965 [get_pins {virtual_top.amiga_clk.amiga_clk_i.clk0.PLL_inst.CLKOS2}]
+create_clock -name {clk_142m} -period 6.993006993 [get_pins {virtual_top.amiga_clk.amiga_clk_i.clk0.PLL_inst.CLKOS3}]
 create_clock -name {clk_spi} -period 34.965034965 [get_nets {virtual_top.mycfide.sck}]
 
 create_clock -name {clk_rtg_5x} -period 3.030303030 [get_pins {auxpll.PLL_inst.CLKOS}]
@@ -15,9 +15,9 @@ create_clock -name {clk_rtg} -period 15.151515152 [get_pins {auxpll.PLL_inst.CLK
 create_clock -name {clk_usb} -period 16.666666667 [get_pins {auxpll.PLL_inst.CLKOP}]
 
 # DCSC outputs are synchronous to the selected parent, not independent clocks.
-create_generated_clock -name pixel_native -master_clock clk_28m -source [get_nets {virtual_top.amiga_clk.clk_28}] -divide_by 1 [get_nets {clk_pixel}]
+create_generated_clock -name pixel_native -master_clock clk_28m -source [get_pins {virtual_top.amiga_clk.amiga_clk_i.clk0.PLL_inst.CLKOS2}] -divide_by 1 [get_nets {clk_pixel}]
 create_generated_clock -name pixel_rtg -master_clock clk_rtg -source [get_pins {auxpll.PLL_inst.CLKOS2}] -divide_by 1 -add [get_nets {clk_pixel}]
-create_generated_clock -name tmds_native -master_clock clk_142m -source [get_nets {virtual_top.amiga_clk.clk_142}] -divide_by 1 [get_nets {clk_tmds}]
+create_generated_clock -name tmds_native -master_clock clk_142m -source [get_pins {virtual_top.amiga_clk.amiga_clk_i.clk0.PLL_inst.CLKOS3}] -divide_by 1 [get_nets {clk_tmds}]
 create_generated_clock -name tmds_rtg -master_clock clk_rtg_5x -source [get_pins {auxpll.PLL_inst.CLKOS}] -divide_by 1 -add [get_nets {clk_tmds}]
 
 set_clock_groups -logically_exclusive -group [get_clocks {pixel_native tmds_native}] -group [get_clocks {pixel_rtg tmds_rtg}]
@@ -33,6 +33,7 @@ set_multicycle_path -from [get_cells -regexp {virtual_top\.tg68k\..*}] -to [get_
 set_multicycle_path -from [get_cells -regexp {virtual_top\.tg68k\..*}] -to [get_cells -regexp {virtual_top\.sdram\.cache\..*}] 3
 
 set_multicycle_path -from [get_cells {virtual_top.tg68k.pf68K_Kernel_inst.state*}] 3
+set_multicycle_path -from [get_cells {virtual_top.tg68k.pf68K_Kernel_inst.state*}] -to [get_cells -regexp {virtual_top\.tg68k\.pf68K_Kernel_inst\..*}] 4
 
 set_multicycle_path -from [get_cells {virtual_top.tg68k.pf68K_Kernel_inst.memaddr*}] 3
 set_multicycle_path -from [get_cells {virtual_top.tg68k.pf68K_Kernel_inst.memaddr*}] -to [get_cells -regexp {virtual_top\.tg68k\.pf68K_Kernel_inst\..*}] 4
@@ -72,10 +73,8 @@ set_multicycle_path -from [get_cells -regexp {virtual_top\.tg68k\..*}] -to [get_
 set_multicycle_path -from [get_cells -regexp {virtual_top\.sdram\.cache\.itram\..*}] 2
 set_multicycle_path -from [get_cells -regexp {virtual_top\.sdram\.cache\.dtram\..*}] 2
 
-set_false_path -to [get_ports {led[*]}]
+set_false_path -to [get_ports {n_led1}]
 
-set_false_path -from [get_cells {virtual_top.mycfide.usbblock\.u_usb_hid_host_0.typ[*]}]
-set_false_path -from [get_cells {virtual_top.mycfide.usbblock\.u_usb_hid_host_1.typ[*]}]
 set_false_path -from [get_cells {virtual_top.mycfide.joystick_d*}]
 
 set_false_path -from [get_cells {virtual_top.minimig.overclock*}]
@@ -124,7 +123,7 @@ set_multicycle_path -from [get_cells {genvideo.hdmi_inst.tmds_gen*.tmds_channel.
 set_false_path -to [get_cells {genvideo.hdmi_inst.serializer.pixel_toggle_sync[0]}]
 
 # Clock going to SDRAM (180° shifted)
-create_generated_clock -name sdram_clk -source [get_nets {virtual_top.amiga_clk.clk_114}] -phase 180 [get_ports sdram_clk]
+create_generated_clock -name sdram_clk -source [get_pins {virtual_top.amiga_clk.amiga_clk_i.clk0.PLL_inst.CLKOS}] -divide_by 1 -phase 180 [get_ports sdram_clk]
 
 # Data/address/command setup requirement
 set_output_delay -clock sdram_clk -max 1.5 [get_ports {sdram_*}]

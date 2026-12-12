@@ -73,7 +73,7 @@ set_multicycle_path -from [get_cells -regexp {virtual_top\.tg68k\..*}] -to [get_
 set_multicycle_path -from [get_cells -regexp {virtual_top\.sdram\.cache\.itram\..*}] 2
 set_multicycle_path -from [get_cells -regexp {virtual_top\.sdram\.cache\.dtram\..*}] 2
 
-set_false_path -to [get_ports {led[*]}]
+set_false_path -to [get_ports {n_led1}]
 
 set_false_path -from [get_cells {virtual_top.mycfide.joystick_d*}]
 

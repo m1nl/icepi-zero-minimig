@@ -269,7 +269,7 @@ MULTICYCLE FROM CLKNET "clk_sys" TO CLKNET "clk_28m" 2X;
 # PWM channel select and scaled input update together every 31 clk_sys cycles.
 MULTICYCLE FROM CELL "genaudio.analog_audio.audiosd/muxtoggle" TO CELL "genaudio.analog_audio.audiosd/scaledin[*]" 2X;
 
-BLOCK PATH TO PORT "led[*]";
+BLOCK PATH TO PORT "n_led1";
 
 BLOCK PATH FROM CELL "virtual_top/mycfide/joystick_d*";
 

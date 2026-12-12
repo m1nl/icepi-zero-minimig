@@ -375,7 +375,7 @@ genvideo: block
 		IT_CONTENT	:	std_logic := '1';
 		DVI_OUTPUT	:	std_logic := '0';
 		RTG_REQUEST_LEAD	:	integer := 3;
-		VIDEO_RATE	:	integer := 28571400;
+		VIDEO_RATE	:	integer := amiga_clk_28_hz;
 		RTG_VIDEO_RATE	:	integer := 66000000;
 		AUDIO_RATE	:	integer := 48000;
 		AUDIO_BIT_WIDTH	:	integer := 16;
@@ -526,7 +526,7 @@ begin
 
 	hdmi_inst : component hdmi
 	generic map (
-		VIDEO_RATE => 28571400,
+		VIDEO_RATE => amiga_clk_28_hz,
 		RTG_VIDEO_RATE => RTG_PIXEL_HZ,
 		RTG_FRAME_WIDTH => std_logic_vector(to_unsigned(RTG_FRAME_WIDTH, 11)),
 		RTG_FRAME_HEIGHT => std_logic_vector(to_unsigned(RTG_FRAME_HEIGHT, 10)),
