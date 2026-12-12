@@ -19,10 +19,15 @@ slack still present.
 | [RTG video](rtl/rtg/rtg_video.v) | Test bit 5 of the saturating 32-cycle drain counter. Allow 2X on selected owner and opposite-bank paths into the address registers. Keep same-bank row updates at 1X. |
 | [FleaOhm audio](fpga/fleaohm/fleaohm.lpf) | Allow 2X from PWM `muxtoggle` to `scaledin[*]`. Both update on the same enable every 31 system clocks. |
 
-IcePi Zero, IcePi Zero XL, FleaOhm and Flea E5 use Diamond placement cost
-3 (`-t 3`) and share the TG68K and RTG timing preferences. The **1X CPU
-decoder change** restored boot. The later **2X RTG changes** apply to
-framebuffer address updates and have separate timing evidence below.
+IcePi Zero, IcePi Zero XL and Flea E5 use Diamond placement cost 3 (`-t 3`).
+FleaOhm uses cost 5 (`-t 5`). All four share the TG68K and RTG timing
+preferences. The **1X CPU decoder change** restored boot on IcePi Zero.
+The later **2X RTG changes** apply to framebuffer address updates.
+
+The FleaOhm sweep used one fresh map of core 0.1.0 at `233e9ff` for costs
+1, 2, 4 and 5. Cost 5 had the best worst-case decoder slack (−7.615 ns)
+and the largest SDRAM output setup margin (+0.352 ns). Setup and hold
+violations remain. This route has not been tested on FleaOhm hardware.
 
 ## What changed at the clock edge
 
