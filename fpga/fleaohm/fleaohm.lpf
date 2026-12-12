@@ -308,6 +308,11 @@ BLOCK PATH TO CELL "virtual_top/gen_rtg.osd_rtg/enable_sync*";
 BLOCK PATH FROM CELL "virtual_top/gen_rtg.rtg/*fifo/rd_gray[*]" TO CELL "virtual_top/gen_rtg.rtg/*fifo/rd_gray_w1[*]";
 BLOCK PATH FROM CELL "virtual_top/gen_rtg.rtg/*fifo/wr_gray[*]" TO CELL "virtual_top/gen_rtg.rtg/*fifo/wr_gray_r1[*]";
 
+# Owner changes with fetches drained. The next SDRAM ACK is at least four
+# clocks after allocation. Keep the live request and SDRAM address paths at 1X.
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/owner" TO CELL "virtual_top/gen_rtg.rtg/addr_top[*]" 2X ;
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/owner" TO CELL "virtual_top/gen_rtg.rtg/addr_bottom[*]" 2X ;
+
 BLOCK PATH FROM CELL "virtual_top/minimig/AGNUS1/bc1/interlace_out*" TO CELL "genvideo.hdmi_inst/*";
 BLOCK PATH FROM CELL "virtual_top/minimig/AGNUS1/bc1/displaypal_out*" TO CELL "genvideo.hdmi_inst/*";
 BLOCK PATH FROM CELL "virtual_top/minimig/AGNUS1/bc1/long_frame_r*" TO CELL "genvideo.hdmi_inst/*";
