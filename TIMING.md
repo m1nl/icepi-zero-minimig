@@ -98,3 +98,32 @@ The tested bitstream had SHA-256
 The same LPF change covers IcePi Zero XL, FleaOhm and Flea E5. Only the
 standard IcePi Zero was rebuilt and boot-tested in this comparison.
 Repeated cold boots and memory stress tests remain to be verified.
+
+## IcePi Zero RTG acknowledgement routing
+
+The worst single-cycle path in the working `4eb4ee7` build ran from
+`rtg_reg_ack_d` through the shared CPU clock enable to `last_data_in[1]`.
+Routing took 90% of its 12.269 ns delay. We kept the ACK and read-data
+pipeline intact and reran cost-3 placement and routing on the same mapped
+NCD with three additional `MAXDELAY NET` preferences. The new bitstream
+also booted on hardware.
+
+| Net | Target (ns) | Original worst delay (ns) | New worst delay (ns) |
+|---|---:|---:|---:|
+| `rtg_reg_ack_d` | 1.000 | 2.826 | 1.612 |
+| `un28_clkena` | 2.500 | 3.763 | 3.558 |
+| `un3_clkena_in` | 2.000 | 3.787 | 1.549 |
+
+TRACE showed that the original path improved from −3.393 to +1.528 ns.
+Of 647 RTG ACK paths into the kernel, 198 still failed setup, down from
+417. The worst now ends at `opcode[5]` with −1.560 ns slack. Worst decoder
+slack regressed from −8.084 to −8.765 ns. Timing remains open.
+
+The LPFs for IcePi Zero, IcePi Zero XL, FleaOhm and Flea E5 share these
+three preferences. The timing comparison and hardware boot result above
+apply only to the standard IcePi Zero. Synplify generates the two enable
+net names. After synthesis changes, check that each preference still scores
+one net in TRACE and that the nets still drive the CPU enable.
+
+The tested MAXDELAY bitstream had SHA-256
+`6f6d107fed1cbb1f1d21b9444bbf4ee4caa18bf92d2ac91a8e072d5e9c215c8d`.
