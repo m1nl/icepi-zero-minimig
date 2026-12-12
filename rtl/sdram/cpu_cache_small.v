@@ -404,6 +404,27 @@ always @ (posedge clk, negedge rstn) begin
           cpu_sm_adr_d <= #1 {cpu_adr_idx, cpu_adr_blk};
         end
         level1_i <= cpu_ir;
+
+        // Prepare the predicted word in parallel with the hit check.
+        // Only a read ACK makes these outputs valid for the CPU.
+        if (cpu_ir) begin
+          if (cacheline_way_i) begin
+              cpu_dat_r <= (pair_cand || cpu_adr[1]) ? idram1_cpu_dat_r[31:16] : idram1_cpu_dat_r[15:0];
+              cpu_dat_r_hi <= #1 idram1_cpu_dat_r[15:0];
+          end else begin
+              cpu_dat_r <= (pair_cand || cpu_adr[1]) ? idram0_cpu_dat_r[31:16] : idram0_cpu_dat_r[15:0];
+              cpu_dat_r_hi <= #1 idram0_cpu_dat_r[15:0];
+          end
+        end else if (cpu_dr && data_cache) begin
+          if (cacheline_way_d) begin
+              cpu_dat_r <= (pair_cand || cpu_adr[1]) ? ddram1_cpu_dat_r[31:16] : ddram1_cpu_dat_r[15:0];
+              cpu_dat_r_hi <= #1 ddram1_cpu_dat_r[15:0];
+          end else begin
+              cpu_dat_r <= (pair_cand || cpu_adr[1]) ? ddram0_cpu_dat_r[31:16] : ddram0_cpu_dat_r[15:0];
+              cpu_dat_r_hi <= #1 ddram0_cpu_dat_r[15:0];
+          end
+        end
+
         if (cpu_cs && addr_prefix_match) begin
           // speculatively move cacheline pointer to next word
           if (!cpu_we) begin
@@ -426,24 +447,7 @@ always @ (posedge clk, negedge rstn) begin
               else
                 cpu_sm_state <= #1 CPU_SM_WRITE;
             end
-          end else if (cacheline_hit_i) begin
-            if (cacheline_way_i) begin
-                cpu_dat_r <= (pair_cand || cpu_adr[1]) ? idram1_cpu_dat_r[31:16] : idram1_cpu_dat_r[15:0];
-                cpu_dat_r_hi <= #1 idram1_cpu_dat_r[15:0];
-            end else begin
-                cpu_dat_r <= (pair_cand || cpu_adr[1]) ? idram0_cpu_dat_r[31:16] : idram0_cpu_dat_r[15:0];
-                cpu_dat_r_hi <= #1 idram0_cpu_dat_r[15:0];
-            end
-            cpu_cache_ack <= #1 1'b1;
-            cpu_sm_state <= #1 CPU_SM_WAIT;
-          end else if (cacheline_hit_d && data_cache) begin
-            if (cacheline_way_d) begin
-                cpu_dat_r <= (pair_cand || cpu_adr[1]) ? ddram1_cpu_dat_r[31:16] : ddram1_cpu_dat_r[15:0];
-                cpu_dat_r_hi <= #1 ddram1_cpu_dat_r[15:0];
-            end else begin
-                cpu_dat_r <= (pair_cand || cpu_adr[1]) ? ddram0_cpu_dat_r[31:16] : ddram0_cpu_dat_r[15:0];
-                cpu_dat_r_hi <= #1 ddram0_cpu_dat_r[15:0];
-            end
+          end else if (cacheline_hit_i || (data_cache && cacheline_hit_d)) begin
             cpu_cache_ack <= #1 1'b1;
             cpu_sm_state <= #1 CPU_SM_WAIT;
           end else begin

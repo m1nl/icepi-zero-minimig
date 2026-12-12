@@ -186,7 +186,7 @@ reg  [ 3-1:0] slot2_type = IDLE;
 reg  [ 2-1:0] slot1_bank;
 reg  [ 2-1:0] slot2_bank;
 wire          cache_req;
-wire          readcache_fill;
+reg           readcache_fill;
 reg           cache_fill_1;
 reg           cache_fill_2;
 reg  [16-1:0] chip48_1;
@@ -392,7 +392,13 @@ cpu_cache_new #(
 );
 
 assign cpuena = ccachehit;
-assign readcache_fill = (cache_fill_1 && slot1_type == CPU_READCACHE) || (cache_fill_2 && slot2_type == CPU_READCACHE);
+// Register the CPU fill qualifier on the same sysclk edge as sdata_reg.
+always @(posedge sysclk) begin
+	readcache_fill <= #1 reset &&
+	    (((|sdram_state[ph7:ph0]) && slot2_type == CPU_READCACHE) ||
+	     ((|sdram_state[ph15:ph8]) && slot1_type == CPU_READCACHE));
+end
+
 
 
 //// chip line read ////
@@ -965,14 +971,10 @@ always @ (posedge sysclk) begin
 			if(initstate==5'b00100)
 				sdaddr_next[10]     <= #1 1'b1; // Precharge all banks
 
-		end
-
-		sdram_state[ph11] : begin
-			cache_fill_1          <= #1 1'b1;
-
-			case(initstate)
+			// Stage the ph11 command with its address. Reset clears initstate at ph10.
+			case(reset ? initstate : 5'd0)
 				5'b00100 : begin // PRECHARGE
-					sd_cmd              <= #1 CMD_PRECHARGE;
+					sd_cmd_next         <= #1 CMD_PRECHARGE;
 				end
 				5'b00110,
 				5'b01000,
@@ -984,18 +986,22 @@ always @ (posedge sysclk) begin
 				5'b10100,
 				5'b10110,
 				5'b11000 : begin // AUTOREFRESH
-					sd_cmd              <= #1 CMD_AUTO_REFRESH;
+					sd_cmd_next         <= #1 CMD_AUTO_REFRESH;
 				end
 				5'b11010 : begin // LOAD MODE REGISTER
-					sd_cmd              <= #1 CMD_LOAD_MODE;
+					sd_cmd_next         <= #1 CMD_LOAD_MODE;
 					//sdaddr              <= #1 13'b0001000100010; // BURST=4 LATENCY=2
 					//sdaddr              <= #1 13'b0001000110010; // BURST=4 LATENCY=3
 					//sdaddr              <= #1 13'b0001000110000; // noBURST LATENCY=3
 				end
 				default : begin
-					// NOP
+					// Keep the default CMD_INHIBIT.
 				end
 			endcase
+		end
+
+		sdram_state[ph11] : begin
+			cache_fill_1          <= #1 1'b1;
 
 			if (slot2_type!=IDLE && !slot2_write) begin // Read cycle
 				sdaddr_next       <= #1 {1'b0, 1'b0, 1'b1, slot2_addr[25], slot2_addr[9:1]}; // AUTO PRECHARGE

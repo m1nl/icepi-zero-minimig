@@ -174,6 +174,9 @@ signal sck : std_logic;
 signal scs : std_logic_vector(7 downto 0);
 signal sd_busy : std_logic;
 signal spi_div : unsigned(8 downto 0);
+signal spi_div_zero : std_logic;
+signal spi_reload : unsigned(7 downto 0);
+signal spi_reload_zero : std_logic;
 signal spi_speed : unsigned(7 downto 0);
 signal spi_wait : std_logic;
 signal spi_wait_d : std_logic;
@@ -659,7 +662,11 @@ sd_busy <= shiftcnt(13);
 -- half-cycle, then park SCK high before asserting CS.
 spi_idle_clock <= '1' when sck_free_running/=0 and (scs and SPI_SELECT_MASK)=X"00" else '0';
 
-spi_ready <= '1' when sd_busy='0' and (spi_idle_clock='0' or wr='0' or (sck='0' and spi_div=0)) else '0';
+-- Reload only bits 8..1, preserving the current divider phase in bit 0.
+spi_reload <= spi_speed + 4 when spimux=1 and scs(1)='1' else spi_speed;
+spi_reload_zero <= '1' when spi_reload=0 and spi_div(0)='0' else '0';
+
+spi_ready <= '1' when sd_busy='0' and (spi_idle_clock='0' or wr='0' or (sck='0' and spi_div_zero='1')) else '0';
 
 PROCESS (sysclk, reset_n, scs, sd_di, sd_dimm) BEGIN
 	IF scs(1)='0' and (havespirtc/=1 or scs(7)='0') THEN
@@ -671,6 +678,7 @@ PROCESS (sysclk, reset_n, scs, sd_di, sd_dimm) BEGIN
 	if reset_n='0' then
 		shiftcnt <= (others => '0');
 		spi_div <= (others => '0');
+		spi_div_zero <= '1';
 		scs <= (others => '0');
 		sck <= '0';
 		if sck_free_running/=0 then
@@ -721,14 +729,9 @@ PROCESS (sysclk, reset_n, scs, sd_di, sd_dimm) BEGIN
 --					ELSE							--DA4000
 					if scs(1)='1' THEN -- Wait for io component to propagate signals.
 						spi_wait<='1'; -- Only wait if SPI needs to go through the MUX
-						if spimux=1 then
-							spi_div(8 downto 1) <= spi_speed+4;
-						else
-							spi_div(8 downto 1) <= spi_speed;
-						end if;
-					else
-						spi_div(8 downto 1) <= spi_speed;
 					end if;
+					spi_div(8 downto 1) <= spi_reload;
+					spi_div_zero <= spi_reload_zero;
 					IF scs(6)='1' THEN		-- SPI direkt Mode
 						shiftcnt <= "10111111111111";
 						sd_out <= X"FFFF";
@@ -741,17 +744,12 @@ PROCESS (sysclk, reset_n, scs, sd_di, sd_dimm) BEGIN
 					null;
 			end case;
 		ELSE
-			IF spi_div="0000000000" THEN
+			IF spi_div_zero='1' THEN
 				if scs(1)='1' THEN -- Wait for io component to propagate signals.
 					spi_wait<='1'; -- Only wait if SPI needs to go through the MUX
-					if spimux=1 then
-						spi_div(8 downto 1) <= spi_speed+4;
-					else
-						spi_div(8 downto 1) <= spi_speed;
-					end if;
-				else
-					spi_div(8 downto 1) <= spi_speed;
 				end if;
+				spi_div(8 downto 1) <= spi_reload;
+				spi_div_zero <= spi_reload_zero;
 				IF sd_busy='1' THEN
 					IF sck='0' THEN
 						IF shiftcnt(12 downto 0)/="0000000000000" THEN
@@ -770,6 +768,11 @@ PROCESS (sysclk, reset_n, scs, sd_di, sd_dimm) BEGIN
 				end if;
 			elsif spi_wait='0' then
 				spi_div <= spi_div-1;
+				if spi_div=1 then
+					spi_div_zero <= '1';
+				else
+					spi_div_zero <= '0';
+				end if;
 			end if;
 		end if;
 	end if;
@@ -881,6 +884,7 @@ begin
 		signal upload_reset_sys : std_logic_vector(1 downto 0);
 		signal upload_count : unsigned(11 downto 0);
 		signal upload_write : std_logic;
+		signal upload_clear_pending, upload_inc_pending : std_logic;
 
 		type sync3_t is array (0 to 1) of std_logic_vector(2 downto 0);
 		signal hid_sync           : sync3_t := (others => (others => '0'));
@@ -1039,12 +1043,19 @@ begin
 		begin
 			if reset_n='0' then
 				upload_count <= (others => '0');
+				upload_clear_pending <= '0';
+				upload_inc_pending <= '0';
 				upload_reset_sys <= "00";
 			elsif rising_edge(sysclk) then
 				upload_reset_sys <= upload_reset_sys(0) & upload_reset_seen;
-				if upload_begin='1' and ack='0' then
+
+				-- The bridge waits for ACK to drop before issuing another request.
+				-- Update the pointer one sysclk after BEGIN or a committed RAM write.
+				upload_clear_pending <= upload_begin and not ack;
+				upload_inc_pending <= upload_write;
+				if upload_clear_pending='1' then
 					upload_count <= (others => '0');
-				elsif upload_write='1' then
+				elsif upload_inc_pending='1' then
 					upload_count <= upload_count + 1;
 				end if;
 			end if;

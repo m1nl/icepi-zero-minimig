@@ -23,7 +23,7 @@ architecture tb of spi_timing_tb is
  signal previous : time := 0 ns;
 begin
  clk <= not clk after 4375 ps;
- dut: entity work.cfide generic map(spimux=>0,haveauxspi=>0,haveusbhid=>0,sd_free_running=>free_running,havespirtc=>rtc_enabled) port map(
+ dut: entity work.cfide generic map(spimux=>0,haveauxspi=>0,haveusbhid=>0,sck_free_running=>free_running,havespirtc=>rtc_enabled) port map(
  sysclk=>clk,usbclk=>clk,reset_n=>rst,addr=>addr,d=>d,q=>q,req=>req,wr=>wr,ack=>ack,
  aux_spi_csn=>'1',aux_spi_clk=>'0',aux_spi_mosi=>'1',
  sd_di=>'1',sd_cs=>cs,sd_clk=>sclk,sd_do=>mosi,sd_dimm=>mosi,sd_ack=>'1',

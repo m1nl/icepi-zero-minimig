@@ -39,7 +39,7 @@ def main():
             subprocess.run([str(binary)], stdout=output, check=True)
         for rtc in (0, 1):
             for enabled in (0, 1):
-                print(f"Checking {name} firmware, sd_free_running={enabled}, havespirtc={rtc}", flush=True)
+                print(f"Checking {name} firmware, sck_free_running={enabled}, havespirtc={rtc}", flush=True)
                 run('-r', '--std=08', 'spi_timing_tb', f'-gslow_divider={slow}',
                     f'-gfast_divider={fast}', f'-gfree_running={enabled}',
                     f'-grtc_enabled={rtc}', f'-gtrace_path={trace}', '--assert-level=error')
