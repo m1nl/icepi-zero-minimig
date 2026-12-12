@@ -420,6 +420,16 @@ always @ (posedge clk, negedge rstn) begin
         adr_can_restore <= #1 1'b1;
         level1_i <= cpu_ir;
 
+        // Prepare a possible write while the previous request is acknowledged.
+        // Keep bank bits on the accepted write below for SDRAM/RTG arbitration.
+        if (cpu_we && (sdr_write_req == sdr_write_ack)) begin
+          sdr_adr[25] <= #1 cpu_adr[25];
+          sdr_adr[22:1] <= #1 cpu_adr[22:1];
+          // SDRAM/cache storage puts address + 0 in the lower half.
+          sdr_dqm_w <= #1 pair_cand ? 4'b0000 : {2'b11, ~cpu_bs};
+          sdr_dat_w <= #1 {pair_cand ? cpu_dat_w_lo : cpu_dat_w, cpu_dat_w};
+        end
+
         // Prepare the predicted word in parallel with the hit check.
         // Only a read ACK makes these outputs valid for the CPU.
         if (cpu_ir) begin
@@ -451,10 +461,7 @@ always @ (posedge clk, negedge rstn) begin
           if (cpu_we) begin
             if (sdr_write_req == sdr_write_ack) begin
               cpu_cache_ack <= #1 1'b1;
-              sdr_adr <= #1 cpu_adr[25:1];
-              // SDRAM/cache storage puts address + 0 in the lower half.
-              sdr_dqm_w <= #1 pair_cand ? 4'b0000 : {2'b11, ~cpu_bs};
-              sdr_dat_w <= #1 {pair_cand ? cpu_dat_w_lo : cpu_dat_w, cpu_dat_w};
+              sdr_adr[24:23] <= #1 cpu_adr[24:23];
               // Optional old protocol: collect a second narrow CPU write.
               // Prefer the new complete pair, and never combine across a line.
               if (unaligned_write_combine && !pair_cand && cpu_longword && cpu_adr[3:1] != 3'b111)
