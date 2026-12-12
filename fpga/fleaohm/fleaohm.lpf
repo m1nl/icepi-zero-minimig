@@ -313,6 +313,13 @@ BLOCK PATH FROM CELL "virtual_top/gen_rtg.rtg/*fifo/wr_gray[*]" TO CELL "virtual
 MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/owner" TO CELL "virtual_top/gen_rtg.rtg/addr_top[*]" 2X ;
 MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/owner" TO CELL "virtual_top/gen_rtg.rtg/addr_bottom[*]" 2X ;
 
+# The same owner selects the row inputs and the address register to update.
+# Keep same-bank paths at 1X and allow 2X only between opposite banks.
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/row_left_bottom[*]" TO CELL "virtual_top/gen_rtg.rtg/addr_top[*]" 2X ;
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/row_base_bottom[*]" TO CELL "virtual_top/gen_rtg.rtg/addr_top[*]" 2X ;
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/row_left_top[*]" TO CELL "virtual_top/gen_rtg.rtg/addr_bottom[*]" 2X ;
+MULTICYCLE FROM CELL "virtual_top/gen_rtg.rtg/row_base_top[*]" TO CELL "virtual_top/gen_rtg.rtg/addr_bottom[*]" 2X ;
+
 BLOCK PATH FROM CELL "virtual_top/minimig/AGNUS1/bc1/interlace_out*" TO CELL "genvideo.hdmi_inst/*";
 BLOCK PATH FROM CELL "virtual_top/minimig/AGNUS1/bc1/displaypal_out*" TO CELL "genvideo.hdmi_inst/*";
 BLOCK PATH FROM CELL "virtual_top/minimig/AGNUS1/bc1/long_frame_r*" TO CELL "genvideo.hdmi_inst/*";
