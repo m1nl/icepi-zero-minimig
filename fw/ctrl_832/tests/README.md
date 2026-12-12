@@ -47,12 +47,16 @@ Override `SANITIZE=` only when the compiler lacks sanitizer support.
   unexpected bytes, and the failing sector within a multi-block read. Quiet APIs return failures
   without invoking `FatalError`; legacy APIs retain fatal error reporting.
 
+- `boot_minfat_test.c` loads a 513-byte firmware image through the production
+  boot reader using in-memory SD sectors. It covers FAT16, FAT32, contiguous
+  and fragmented exFAT, a root entry set split across clusters, bad checksums
+  and retry after a failed read. This covers only the boot ROM's file load.
 - `boot_spi_test.c` exercises the production bootstrap reader from
   `fw/ctrl_boot_832/spi.c`: SDHC, v2/legacy SDSC and MMC initialization, immediate
   and delayed ACMD41 completion, CMD0/CMD8 framing, CMD16/CMD58 failures, OCR/echo
   validation, byte/block addressing, unaligned destinations, both CRC bytes,
   completion clocks, card-ready waits, read-error tokens and timeout cleanup.
-  The bootstrap exports only `spi_init()` and `sd_read_sector()`; it has no write
+  The bootstrap SPI driver exports only `spi_init()` and `sd_read_sector()`; it has no write
   or multi-block path. Its ROM is embedded in the FPGA: regenerate the boot ROM
   with `make -C fw/ctrl_boot_832` before rebuilding the selected board's HDL.
 

@@ -17,8 +17,7 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-This is a simple FAT16 handler. It works on a sector basis to allow fastest acces on disk
-images.
+Originally a sector-based FAT16 handler for disk images.
 
 11-12-2005 - first version, ported from FAT1618.C
 
@@ -38,349 +37,432 @@ JB:
 2012-07-24  - Major changes to fit the MiniSOC project - AMR
 */
 
+/* Read-only boot path for one root file on FAT16, FAT32 or exFAT. */
+#include <stdint.h>
 #include <stdio.h>
-//#include <string.h>
-//#include <ctype.h>
-
-#include "spi.h"
-
+#include <string.h>
 #include "minfat.h"
-#include "swap.h"
-//#include "small_printf.h"
-//#include "hexdump.h"
+#include "spi.h"
+#include "uart.h"
 
-#define tolower(x) (x|32)
+#define SECTOR_SIZE 512
+#define ENTRY_SIZE 32
+#define MAX_ROOT_SECTORS 65536u  /* Limit scans on cyclic directory chains. */
+#define ATTR_VOLUME 0x08
+#define ATTR_DIRECTORY 0x10
+#define FAT32_MASK 0x0fffffffu
+#define EXFAT_FILE 0x85
+#define EXFAT_STREAM 0xc0
+#define EXFAT_NAME 0xc1
+#define EXFAT_ALLOCATION_POSSIBLE 0x01
+#define EXFAT_NO_FAT_CHAIN 0x02
+#define EXFAT_NAME_LENGTH 12  /* 832OSDU0.BIN */
+#define EXFAT_END 0xffffffffu
 
-unsigned int directory_cluster;       // first cluster of directory (0 if root)
-unsigned int entries_per_cluster;     // number of directory entries per cluster
+/* The next stage reserves host memory from 0x70000 for audio. */
+#define MAX_IMAGE_SIZE (0x70000u - prg_start)
 
-// internal global variables
-unsigned int fat32;                // volume format is FAT32
-unsigned long fat_start;                // start LBA of first FAT table
-unsigned long data_start;               // start LBA of data field
-unsigned long root_directory_cluster;   // root directory cluster (used in FAT32)
-unsigned long root_directory_start;     // start LBA of directory table
-unsigned long root_directory_size;      // size of directory region in sectors
-unsigned int fat_number;               // number of FAT tables
-unsigned int cluster_size;             // size of a cluster in sectors
-unsigned long cluster_mask;             // binary mask of cluster number
-unsigned int dir_entries;             // number of entry's in directory table
-unsigned long fat_size;                 // size of fat
+enum filesystem { UNKNOWN, FAT16, FAT32, EXFAT };
+static enum filesystem format;
+static uint32_t fat_start, data_start, sectors_per_cluster, last_cluster;
+static uint32_t root_cluster, root_start, root_sectors;
+static uint8_t sector[SECTOR_SIZE];
+static uint32_t cached_fat_sector;
 
-unsigned char sector_buffer[512];       // sector buffer
+struct boot_file {
+	uint32_t cluster;
+	uint32_t size;
+	int contiguous;
+};
 
-//unsigned char *sector_buffer=0x18000;
-
-//struct PartitionEntry partitions[4]; 	// [4];	// lbastart and sectors will be byteswapped as necessary
-int partitioncount;
-
-#define fat_buffer (*(FATBUFFER*)&sector_buffer) // Don't need a separate buffer for this.
-unsigned long buffered_fat_index;       // index of buffered FAT sector
-
-
-//#define BootPrint(x) puts(x);
-#define BootPrint(x)
-
-int compare(const char *s1, const char *s2,int b)
+/* On-disk fields are little-endian and may be unaligned. */
+static uint32_t le16(const uint8_t *p)
 {
-	int i;
-	for(i=0;i<b;++i)
+	return p[0] | (p[1] << 8);
+}
+
+static uint32_t le32(const uint8_t *p)
+{
+	return le16(p) | (le16(p+2) << 16);
+}
+
+static int boot_error(const char *message)
+{
+	puts(message);
+	return 0;
+}
+
+static int read_sector(uint32_t lba, uint8_t *buffer)
+{
+	if(sd_read_sector(lba, buffer))
+		return 1;
+	printf("SD read failed at sector %u\n", lba);
+	return 0;
+}
+
+static int valid_cluster(uint32_t cluster)
+{
+	return cluster >= 2 && cluster <= last_cluster;
+}
+
+static uint32_t first_sector(uint32_t cluster)
+{
+	return data_start + (cluster-2)*sectors_per_cluster;
+}
+
+static uint32_t fat_sector(uint32_t cluster)
+{
+	/* A sector holds 256 FAT16 links or 128 FAT32/exFAT links. */
+	return format == FAT16 ? cluster >> 8 : cluster >> 7;
+}
+
+static enum filesystem detect_format(void)
+{
+	if(!memcmp(sector+3, "EXFAT   ", 8))
+		return EXFAT;
+	if(!memcmp(sector+82, "FAT32   ", 8))
+		return FAT32;
+	if(!memcmp(sector+54, "FAT16   ", 8))
+		return FAT16;
+	return UNKNOWN;
+}
+
+static int mount_fat(uint32_t base)
+{
+	uint32_t fat_count = sector[16];
+	uint32_t fat_size = format == FAT16 ? le16(sector+22) : le32(sector+36);
+	uint32_t total = le16(sector+19);
+	uint32_t reserved = le16(sector+14);
+
+	if(!total)
+		total = le32(sector+32);
+	sectors_per_cluster = sector[13];
+	if(le16(sector+11) != SECTOR_SIZE || !sectors_per_cluster ||
+	   (sectors_per_cluster & (sectors_per_cluster-1)) ||
+	   !total || total-1 > ~base || !reserved || reserved >= total ||
+	   !fat_count || !fat_size || fat_size > (total-reserved)/fat_count)
+		return boot_error("Invalid FAT boot sector\n");
+
+	fat_start = base + reserved;
+	data_start = fat_start + fat_count*fat_size;
+	if(format == FAT16)
 	{
-		if(*s1++!=*s2++)
-			return(1);
-	}
-	return(0);
-}
-
-
-// FindDrive() checks if a card is present and contains FAT formatted primary partition
-unsigned char FindDrive(void)
-{
-	unsigned long boot_sector;              // partition boot sector
-    buffered_fat_index = -1;
-	fat32=0;
-
-	puts("Reading MBR\n");
-
-    if (!sd_read_sector(0, sector_buffer)) // read MBR
-	{
-		BootPrint("Read of MBR failed\n");
-        return(0);
-	}
-
-	BootPrint("MBR successfully read\n");
-
-	boot_sector=0;
-	partitioncount=1;
-
-	// If we can identify a filesystem on block 0 we don't look for partitions
-    if (compare((const char*)&sector_buffer[0x36], "FAT16   ",8)==0) // check for FAT16
-		partitioncount=0;
-    if (compare((const char*)&sector_buffer[0x52], "FAT32   ",8)==0) // check for FAT32
-		partitioncount=0;
-
-    if (compare((const char*)&sector_buffer[0x52], "FAT12   ",8)==0) // check for FAT12
-    {
-	BootPrint("FAT12 not supported - please use a FAT16 or FAT32 card");
-	return(0);
-    }
-
-	printf("Partitioncount %d\n",partitioncount);
-
-	if(partitioncount)
-	{
-		// We have at least one partition, parse the MBR.
-		struct MasterBootRecord *mbr=(struct MasterBootRecord *)sector_buffer;
-		struct PartitionEntry *pe=(struct PartitionEntry*)&mbr->Partition[0][0];
-//		hexdump(sector_buffer,512);
-		boot_sector = pe->startlba;
-		if(mbr->Signature==0x55aa)
-				boot_sector=SwapBBBB(pe->startlba);
-		else if(mbr->Signature!=0xaa55)
-		{
-			puts("No partition signature found\n");
-			return(0);
-		}
-		printf("Reading boot sector %d\n",boot_sector);
-		if (!sd_read_sector(boot_sector, sector_buffer)) // read discriptor
-		    return(0);
-		puts("Read boot sector from first partition\n");
-	}
-//	hexdump(sector_buffer,512);
-
-	printf("Hunting for filesystem\n");
-
-    if (compare(sector_buffer+0x52, "FAT32   ",8)==0) // check for FAT16
-		fat32=1;
-	else if (compare(sector_buffer+0x36, "FAT16   ",8)!=0) // check for FAT32
-	{
-        printf("Unsupported partition type!\n");
-	BootPrint("Only FAT16 and FAT32 are supported\n");
-		return(0);
-	}
-
-    if (sector_buffer[510] != 0x55 || sector_buffer[511] != 0xaa)  // check signature
-        return(0);
-
-    // check for near-jump or short-jump opcode
-    if (sector_buffer[0] != 0xe9 && sector_buffer[0] != 0xeb)
-        return(0);
-
-    // check if blocksize is really 512 bytes
-    if (sector_buffer[11] != 0x00 || sector_buffer[12] != 0x02)
-        return(0);
-
-    // get cluster_size
-    cluster_size = sector_buffer[13];
-
-    // calculate cluster mask
-    cluster_mask = cluster_size - 1;
-
-    fat_start = boot_sector + sector_buffer[0x0E] + (sector_buffer[0x0F] << 8); // reserved sector count before FAT table (usually 32 for FAT32)
-	fat_number = sector_buffer[0x10];
-
-    if (fat32)
-    {
-        if (compare((const char*)&sector_buffer[0x52], "FAT32   ",8) != 0) // check file system type
-            return(0);
-
-        dir_entries = cluster_size << 4; // total number of dir entries (16 entries per sector)
-        root_directory_size = cluster_size; // root directory size in sectors
-        fat_size = sector_buffer[0x24] + (sector_buffer[0x25] << 8) + (sector_buffer[0x26] << 16) + (sector_buffer[0x27] << 24);
-        data_start = fat_start + (fat_number * fat_size);
-        root_directory_cluster = sector_buffer[0x2C] + (sector_buffer[0x2D] << 8) + (sector_buffer[0x2E] << 16) + ((sector_buffer[0x2F] & 0x0F) << 24);
-        root_directory_start = (root_directory_cluster - 2) * cluster_size + data_start;
-    }
-    else
-    {
-        // calculate drive's parameters from bootsector, first up is size of directory
-        dir_entries = sector_buffer[17] + (sector_buffer[18] << 8);
-        root_directory_size = ((dir_entries << 5) + 511) >> 9;
-
-        // calculate start of FAT,size of FAT and number of FAT's
-        fat_size = sector_buffer[22] + (sector_buffer[23] << 8);
-
-        // calculate start of directory
-        root_directory_start = fat_start + (fat_number * fat_size);
-        root_directory_cluster = 0; // unused
-
-        // calculate start of data
-        data_start = root_directory_start + root_directory_size;
-    }
-
-    return(1);
-}
-
-
-int GetCluster(int cluster)
-{
-	int i;
-	int sb;
-    if (fat32)
-    {
-        sb = cluster >> 7; // calculate sector number containing FAT-link
-        i = cluster & 0x7F; // calculate link offsset within sector
-    }
-    else
-    {
-        sb = cluster >> 8; // calculate sector number containing FAT-link
-        i = cluster & 0xFF; // calculate link offsset within sector
-    }
-
-    // read sector of FAT if not already in the buffer
-    if (sb != buffered_fat_index)
-    {
-        if (!sd_read_sector(fat_start + sb, (unsigned char*)&fat_buffer))
-            return(0);
-
-        // remember current buffer index
-        buffered_fat_index = sb;
-    }
-    i = fat32 ? SwapBBBB(fat_buffer.fat32[i]) & 0x0FFFFFFF : SwapBB(fat_buffer.fat16[i]); // get FAT link for 68000 
-	return(i);
-}
-
-
-unsigned char FileOpen(fileTYPE *file, const char *name)
-{
-    unsigned long  iDirectory = 0;       // only root directory is supported
-    DIRENTRY      *pEntry = NULL;        // pointer to current entry in sector buffer
-    unsigned long  iDirectorySector;     // current sector of directory entries table
-    unsigned long  iDirectoryCluster;    // start cluster of subdirectory or FAT32 root directory
-    unsigned long  iEntry;               // entry index in directory cluster or FAT16 root directory
-    unsigned long  nEntries;             // number of entries per cluster or FAT16 root directory size
-
-	buffered_fat_index=-1;
-
-    iDirectoryCluster = root_directory_cluster;
-    iDirectorySector = root_directory_start;
-    nEntries = fat32 ?  cluster_size << 4 : root_directory_size << 4; // 16 entries per sector
-
-    while (1)
-    {
-        for (iEntry = 0; iEntry < nEntries; iEntry++)
-        {
-            if ((iEntry & 0x0F) == 0) // first entry in sector, load the sector
-            {
-				printf("Reading directory sector %d\n",iDirectorySector);
-                sd_read_sector(iDirectorySector++, sector_buffer); // root directory is linear
-                pEntry = (DIRENTRY*)sector_buffer;
-            }
-            else
-                pEntry++;
-
-
-            if (pEntry->Name[0] != SLOT_EMPTY && pEntry->Name[0] != SLOT_DELETED) // valid entry??
-            {
-                if (!(pEntry->Attributes & (ATTR_VOLUME | ATTR_DIRECTORY))) // not a volume nor directory
-                {
-                    if (compare((const char*)pEntry->Name, name,11) == 0)
-                    {
-                        file->size = SwapBBBB(pEntry->FileSize); 		// for 68000
-                        file->cluster = SwapBB(pEntry->StartCluster) + (fat32 ? (SwapBB(pEntry->HighCluster) & 0x0FFF) << 16 : 0);
-                        file->sector = 0;
-
-                        printf("file \"%s\" found\n", name);
-
-                        return(1);
-                    }
-                }
-            }
-        }
-
-        if (fat32) // subdirectory is a linked cluster chain
-        {
-            iDirectoryCluster = GetCluster(iDirectoryCluster); // get next cluster in chain
-			printf("GetFATLink returned %d\n",iDirectoryCluster);
-
-//            if (fat32 ? (iDirectoryCluster & 0x0FFFFFF8) == 0x0FFFFFF8 : (iDirectoryCluster & 0xFFF8) == 0xFFF8) // check if end of cluster chain
-            if ((iDirectoryCluster & 0x0FFFFFF8) == 0x0FFFFFF8) // check if end of cluster chain
-                 break; // no more clusters in chain
-
-            iDirectorySector = data_start + cluster_size * (iDirectoryCluster - 2); // calculate first sector address of the new cluster
-        }
-        else
-            break;
-
-    }
-    return(0);
-}
-
-#if 0
-
-unsigned char FileNextSector(fileTYPE *file)
-{
-    unsigned long sb;
-    unsigned short i;
-
-    // increment sector index
-    file->sector++;
-
-    // cluster's boundary crossed?
-    if ((file->sector&cluster_mask) == 0)
-    {
-		file->cluster=GetCluster(file->cluster);
-//        file->cluster = fat32 ? fat_buffer.fat32[i] & 0x0FFFFFFF: fat_buffer.fat16[i]; // get FAT link
-//        file->cluster = fat32 ? SwapBBBB(fat_buffer.fat32[i]) & 0x0FFFFFFF : SwapBB(fat_buffer.fat16[i]); // get FAT link for 68000 
-    }
-
-    return(1);
-}
-
-unsigned char FileRead(fileTYPE *file, unsigned char *pBuffer)
-{
-    unsigned long sb;
-
-    sb = data_start;                         // start of data in partition
-    sb += cluster_size * (file->cluster-2);  // cluster offset
-    sb += file->sector & cluster_mask;      // sector offset in cluster
-
-    if (!sd_read_sector(sb, pBuffer)) // read sector from drive
-        return(0);
-    else
-        return(1);
-}
-#endif
-
-fileTYPE file;
-
-int LoadFile(const char *fn, unsigned char *buf)
-{
-	if(FileOpen(&file,fn))
-	{
-//		puts("Opened file, loading...\n");
-		int imgsize=(file.size+511)/512;
-		int c=0;
-		int sector=0;
-
-		while(c<imgsize)
-		{
-			unsigned long sb;
-
-			sb = data_start;                         // start of data in partition
-			sb += cluster_size * (file.cluster-2);  // cluster offset
-			sb += sector & cluster_mask;      // sector offset in cluster
-
-			if (!sd_read_sector(sb, buf)) // read sector from drive
-				return(0);
-
-			++sector;
-
-		    // cluster's boundary crossed?
-    		if((sector&cluster_mask) == 0)
-		    {
-				file.cluster=GetCluster(file.cluster);
-		    }
-
-			buf+=512;
-			++c;
-		}
+		/* FAT16 has a fixed root directory between the FATs and cluster 2. */
+		root_cluster = 0;
+		root_start = data_start;
+		root_sectors = (le16(sector+17)+15) / 16;
+		if(!root_sectors || root_sectors >= total-(root_start-base))
+			return boot_error("Invalid FAT16 root\n");
+		data_start += root_sectors;
 	}
 	else
-	{
-		printf("Can't open %s\n",fn);
-		return(0);
-	}
-	return(file.size);
+		root_cluster = le32(sector+44) & FAT32_MASK;
+
+	last_cluster = (total-(data_start-base))/sectors_per_cluster + 1;
+	if(last_cluster >= (format == FAT16 ? 0xfff7u : 0x0ffffff7u) ||
+	   fat_sector(last_cluster) >= fat_size)
+		return boot_error("Invalid FAT size\n");
+	return 1;
 }
 
+/* The checksum covers sectors 0..10 except VolumeFlags and PercentInUse.
+ * Sector 11 contains the same checksum in every word. */
+static int check_boot_region(uint32_t base)
+{
+	uint32_t sum = 0;
+	unsigned int i, block;
+
+	for(block=0; block<11; ++block)
+	{
+		if(block && !read_sector(base+block, sector))
+			return 0;
+		for(i=0; i<SECTOR_SIZE; ++i)
+		{
+			if(!block && (i == 106 || i == 107 || i == 112))
+				continue;
+			sum = ((sum >> 1) | (sum << 31)) + sector[i];
+		}
+	}
+	if(!read_sector(base+11, sector))
+		return 0;
+	for(i=0; i<SECTOR_SIZE; i+=4)
+		if(le32(sector+i) != sum)
+			return boot_error("Bad exFAT boot checksum\n");
+	return 1;
+}
+
+static int mount_exfat(uint32_t base)
+{
+	uint32_t total = le32(sector+72);
+	uint32_t fat_offset = le32(sector+80);
+	uint32_t fat_size = le32(sector+84);
+	uint32_t heap_offset = le32(sector+88);
+	uint32_t clusters = le32(sector+92);
+	unsigned int cluster_shift = sector[109];
+
+	/* exFAT 1.x, 512-byte sectors, one FAT and 32-bit SD sector addresses. */
+	if(sector[105] != 1 || sector[108] != 9 || cluster_shift > 16 ||
+	   sector[110] != 1 || le32(sector+76) || !total || total-1 > ~base)
+		return boot_error("Unsupported exFAT volume\n");
+
+	/* Both boot regions precede the FAT. Check bounds before adding base. */
+	if(fat_offset < 24 || fat_offset >= heap_offset || heap_offset >= total ||
+	   fat_size > heap_offset-fat_offset || !clusters || clusters > 0xfffffff5u ||
+	   fat_sector(clusters+1) >= fat_size || clusters > ((total-heap_offset) >> cluster_shift))
+		return boot_error("Invalid exFAT layout\n");
+
+	fat_start = base + fat_offset;
+	data_start = base + heap_offset;
+	sectors_per_cluster = 1u << cluster_shift;
+	last_cluster = clusters + 1;
+	root_cluster = le32(sector+96);
+	return check_boot_region(base);
+}
+
+unsigned char FindDrive(void)
+{
+	uint32_t base = 0;
+
+	puts("Reading MBR\n");
+	if(!read_sector(0, sector))
+		return 0;
+	format = detect_format();
+	if(format == UNKNOWN)
+	{
+		/* The first partition's start LBA is at byte 446 + 8. */
+		base = le32(sector+454);
+		if(le16(sector+510) == 0x55aa)  /* Legacy byte-swapped MBR */
+			base = ((uint32_t)sector[454] << 24) | (sector[455] << 16) |
+			       (sector[456] << 8) | sector[457];
+		else if(le16(sector+510) != 0xaa55)
+			return boot_error("No partition signature found\n");
+		if(!base)
+			return boot_error("No first partition\n");
+		printf("Reading boot sector %u\n", base);
+		if(!read_sector(base, sector))
+			return 0;
+		format = detect_format();
+	}
+	if(format == UNKNOWN)
+		return boot_error("Unsupported partition type!\n");
+	if(le16(sector+510) != 0xaa55 || (sector[0] != 0xeb && sector[0] != 0xe9))
+		return boot_error("Invalid boot signature\n");
+
+	if(format == EXFAT)
+	{
+		if(!mount_exfat(base))
+			return 0;
+	}
+	else if(!mount_fat(base))
+		return 0;
+
+	if(format != FAT16)
+	{
+		if(!valid_cluster(root_cluster))
+			return boot_error("Invalid root cluster\n");
+		root_start = first_sector(root_cluster);
+		root_sectors = sectors_per_cluster;
+	}
+	return 1;
+}
+
+static uint32_t next_cluster(uint32_t cluster)
+{
+	uint32_t index = fat_sector(cluster);
+	uint32_t link;
+
+	/* File data goes directly to SDRAM, leaving the last FAT sector cached. */
+	if(index != cached_fat_sector)
+	{
+		if(!read_sector(fat_start+index, sector))
+			return 0;
+		cached_fat_sector = index;
+	}
+	if(format == FAT16)
+		return le16(sector + 2*(cluster & 255));
+	link = le32(sector + 4*(cluster & 127));
+	return format == FAT32 ? link & FAT32_MASK : link;
+}
+
+/* An exFAT entry set can cross sectors and even non-adjacent clusters.
+ * Each returned pointer is valid only until the next sector read. */
+struct directory {
+	uint32_t cluster;
+	uint32_t lba;
+	uint32_t sectors_left;
+	uint32_t offset;
+	uint32_t scan_limit;
+};
+
+static const uint8_t *next_entry(struct directory *dir)
+{
+	const uint8_t *entry;
+
+	if(dir->offset == SECTOR_SIZE)
+	{
+		if(!dir->sectors_left)
+		{
+			if(format == FAT16)
+				return NULL;
+			dir->cluster = next_cluster(dir->cluster);
+			if(!valid_cluster(dir->cluster))
+				return NULL;
+			dir->lba = first_sector(dir->cluster);
+			dir->sectors_left = sectors_per_cluster;
+		}
+		/* Reading a directory sector overwrites the cached FAT sector. */
+		cached_fat_sector = ~0u;
+		if(!dir->scan_limit-- || !read_sector(dir->lba++, sector))
+			return NULL;
+		--dir->sectors_left;
+		dir->offset = 0;
+	}
+	entry = sector + dir->offset;
+	dir->offset += ENTRY_SIZE;
+	return entry[0] ? entry : NULL;
+}
+
+static int exfat_name_matches(const uint8_t *utf16, const char *name)
+{
+	int i;
+
+	/* Insert the dot omitted from the fixed FAT name, 832OSDU0BIN. */
+	for(i=0; i<EXFAT_NAME_LENGTH; ++i)
+	{
+		int expected = i == 8 ? '.' : *name++;
+		int actual = le16(utf16 + 2*i);
+		if(actual >= 'a' && actual <= 'z')
+			actual -= 'a'-'A';
+		if(actual != expected)
+			return 0;
+	}
+	return 1;
+}
+
+static uint32_t entry_checksum(uint32_t sum, const uint8_t *entry)
+{
+	int i;
+	for(i=0; i<ENTRY_SIZE; ++i)
+	{
+		/* Skip the checksum field in the primary entry itself. */
+		if(entry[0] == EXFAT_FILE && (i == 2 || i == 3))
+			continue;
+		sum = (((sum >> 1) | (sum << 15)) + entry[i]) & 0xffff;
+	}
+	return sum;
+}
+
+static int find_exfat(struct directory *dir, const char *name, struct boot_file *file)
+{
+	const uint8_t *entry;
+
+	while((entry = next_entry(dir)) != NULL)
+	{
+		unsigned int secondary;
+		uint32_t expected, sum;
+
+		if(entry[0] != EXFAT_FILE || (entry[4] & ATTR_DIRECTORY))
+			continue;
+		secondary = entry[1];
+		if(secondary < 2 || secondary > 18)
+			continue;
+		expected = le16(entry+2);
+		sum = entry_checksum(0, entry);
+
+		/* Stream extension followed by one UTF-16 file name entry.
+		 * Only boot fully initialized files with a 32-bit length. */
+		entry = next_entry(dir);
+		if(!entry)
+			return 0;
+		if(entry[0] != EXFAT_STREAM || !(entry[1] & EXFAT_ALLOCATION_POSSIBLE) ||
+		   entry[3] != EXFAT_NAME_LENGTH)
+			continue;
+		file->size = le32(entry+24);
+		if(le32(entry+12) || le32(entry+28) || le32(entry+8) != file->size)
+			continue;
+		file->cluster = le32(entry+20);
+		file->contiguous = entry[1] & EXFAT_NO_FAT_CHAIN;
+		sum = entry_checksum(sum, entry);
+
+		entry = next_entry(dir);
+		if(!entry)
+			return 0;
+		if(entry[0] != EXFAT_NAME || !exfat_name_matches(entry+2, name))
+			continue;
+		sum = entry_checksum(sum, entry);
+
+		/* Optional vendor entries also participate in the set checksum. */
+		while(secondary > 2)
+		{
+			entry = next_entry(dir);
+			if(!entry || (entry[0] & 0xe0) != 0xe0)
+				return boot_error("Invalid exFAT entry set\n");
+			sum = entry_checksum(sum, entry);
+			--secondary;
+		}
+		if(sum != expected)
+			return boot_error("Bad exFAT file checksum\n");
+		return 1;
+	}
+	return 0;
+}
+
+static int find_file(const char *name, struct boot_file *file)
+{
+	struct directory dir = {root_cluster, root_start, root_sectors, SECTOR_SIZE, MAX_ROOT_SECTORS};
+	const uint8_t *entry;
+
+	if(format == EXFAT)
+		return find_exfat(&dir, name, file);
+
+	while((entry = next_entry(&dir)) != NULL)
+	{
+		if((entry[11] & (ATTR_VOLUME | ATTR_DIRECTORY)) || memcmp(entry, name, 11))
+			continue;
+		file->size = le32(entry+28);
+		file->cluster = le16(entry+26);
+		if(format == FAT32)
+			file->cluster |= (le16(entry+20) & 0x0fff) << 16;
+		file->contiguous = 0;
+		return 1;
+	}
+	return 0;
+}
+
+int LoadFile(const char *name, unsigned char *destination)
+{
+	struct boot_file file;
+	uint32_t cluster, remaining, lba, i;
+
+	if(!find_file(name, &file))
+	{
+		printf("Can't open %s\n", name);
+		return 0;
+	}
+	if(!file.size || file.size > MAX_IMAGE_SIZE)
+		return boot_error("Invalid firmware size\n");
+
+	printf("file \"%s\" found\n", name);
+	cluster = file.cluster;
+	remaining = (file.size + SECTOR_SIZE-1) / SECTOR_SIZE;
+	for(;;)
+	{
+		if(!valid_cluster(cluster))
+			return boot_error("Invalid firmware cluster\n");
+		lba = first_sector(cluster);
+		for(i=0; i<sectors_per_cluster; ++i)
+		{
+			if(!read_sector(lba+i, destination))
+				return 0;
+			if(!--remaining)
+			{
+				if(format == EXFAT && !file.contiguous && next_cluster(cluster) != EXFAT_END)
+					return boot_error("Invalid exFAT chain end\n");
+				return file.size;
+			}
+			destination += SECTOR_SIZE;
+		}
+		/* NoFatChain files are contiguous and their FAT entries are undefined. */
+		cluster = file.contiguous ? cluster+1 : next_cluster(cluster);
+	}
+}

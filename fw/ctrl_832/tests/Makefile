@@ -6,7 +6,7 @@ SANITIZE ?= -fsanitize=address,undefined
 CFLAGS := -std=c99 -g -Wall -Wextra -Wno-int-to-pointer-cast
 
 .PHONY: test
-test: $(BUILD_DIR)/osd_capture_test $(BUILD_DIR)/boot_retry_test $(BUILD_DIR)/keyboard_queue_test $(BUILD_DIR)/atapi_test $(BUILD_DIR)/fat_test $(BUILD_DIR)/hdd_bounds_test $(BUILD_DIR)/hdd_bounds_read_unchecked_test $(BUILD_DIR)/mmc_error_test $(BUILD_DIR)/boot_spi_test
+test: $(BUILD_DIR)/osd_capture_test $(BUILD_DIR)/boot_retry_test $(BUILD_DIR)/keyboard_queue_test $(BUILD_DIR)/atapi_test $(BUILD_DIR)/fat_test $(BUILD_DIR)/hdd_bounds_test $(BUILD_DIR)/hdd_bounds_read_unchecked_test $(BUILD_DIR)/mmc_error_test $(BUILD_DIR)/boot_spi_test $(BUILD_DIR)/boot_minfat_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/osd_capture_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/boot_retry_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/boot_retry_test no-usb-image
@@ -17,6 +17,7 @@ test: $(BUILD_DIR)/osd_capture_test $(BUILD_DIR)/boot_retry_test $(BUILD_DIR)/ke
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/hdd_bounds_read_unchecked_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/mmc_error_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/boot_spi_test
+	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/boot_minfat_test
 
 $(BUILD_DIR):
 	mkdir -p $@
@@ -37,6 +38,9 @@ $(BUILD_DIR)/hdd_bounds_read_unchecked_test: hdd_bounds_test.c $(FW)/hdd.c $(wil
 
 $(BUILD_DIR)/mmc_error_test: mmc_error_test.c $(FW)/mmc.c $(FW)/errors.c $(wildcard $(FW)/*.h) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(SANITIZE) -Wno-format -Wno-unused-variable -Wno-unused-but-set-variable -ffunction-sections -fdata-sections -I$(FW) -I$(ROOT)/EightThirtyTwo/lib832 mmc_error_test.c -Wl,--gc-sections -o $@
+
+$(BUILD_DIR)/boot_minfat_test: boot_minfat_test.c ../../ctrl_boot_832/minfat.c ../../ctrl_boot_832/minfat.h ../../ctrl_boot_832/spi.h ../../ctrl_boot_832/uart.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -Werror $(SANITIZE) -Dprg_start=0x2000 $< ../../ctrl_boot_832/minfat.c -o $@
 
 $(BUILD_DIR)/boot_spi_test: boot_spi_test.c ../../ctrl_boot_832/spi.c ../../ctrl_boot_832/spi.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -Werror $(SANITIZE) boot_spi_test.c -o $@
