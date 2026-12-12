@@ -223,11 +223,13 @@ wire [9:0] last_active_y = rtg_720p ? RTG_720P_SCREEN_HEIGHT - 10'd1 :
 wire scan_next_line = cx >= scan_wrap_x;
 wire scan_active_line = scan_next_line ? (last_line || cy < last_active_y) : cy < screen_height;
 
-// Aligned 256x128 window at X=640..895, Y=512..639 in both profiles.
-// Only custom rasters that wrap before X=896 need a wrap check.
+// The 256x128 OSD starts at X=640 by default or X=768 in 720p, Y=512.
+// Only custom rasters that wrap inside the window need a wrap check.
 wire [10:0] osd_x = cx + REGISTERED_LEAD;
-wire osd_same_line = (RTG_FRAME_WIDTH >= 11'd896 && RTG_720P_FRAME_WIDTH >= 11'd896) || !scan_next_line;
-wire osd_window = osd_same_line && (osd_x[10:7] == 4'd5 || osd_x[10:7] == 4'd6) && cy[9:7] == 3'd4;
+wire osd_same_line = (RTG_FRAME_WIDTH >= 11'd896 && RTG_720P_FRAME_WIDTH >= 11'd1024) || !scan_next_line;
+wire osd_window = osd_same_line && cy[9:7] == 3'd4 &&
+                  (rtg_720p ? osd_x[10:8] == 3'd3 :
+                   (osd_x[10:7] == 4'd5 || osd_x[10:7] == 4'd6));
 
 always @(posedge clk_pixel) begin
     if (reset || !rtg_en) begin
@@ -246,7 +248,7 @@ always @(posedge clk_pixel) begin
         rtg_line_prepare <= cx == scan_blank_x;
 
         osd_pixel_request <= osd_window;
-        osd_frame_request <= osd_window && osd_x[7:0] == 8'd128 && cy[6:0] == 0;
+        osd_frame_request <= osd_window && osd_x[7:0] == {~rtg_720p, 7'd0} && cy[6:0] == 0;
     end
 end
 

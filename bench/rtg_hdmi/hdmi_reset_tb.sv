@@ -6,6 +6,7 @@ module hdmi_reset_tb;
     parameter [1:0] POLARITY=2'b11;
     parameter [7:0] CEA_MODE=0;
     parameter MODE_720P=1'b0;
+    localparam OSD_X = MODE_720P ? 768 : 640;
     localparam NEXT_FW = MODE_720P ? 1344 : 1650;
     localparam NEXT_FH = MODE_720P ? 806 : 750;
     localparam NEXT_SW = MODE_720P ? 1024 : 1280;
@@ -74,8 +75,9 @@ module hdmi_reset_tb;
                 scan_frame !== (expected_request_x==FW-1 && expected_request_y==FH-1) ||
                 scan_line !== (expected_request_x==SW))
                 $fatal(1,"RTG event alignment at %0d,%0d",x,y);
-            if (osd_pixel !== (expected_request_x>=640 && expected_request_x<896 && expected_request_y>=512 && expected_request_y<640) ||
-                osd_frame !== (expected_request_x==640 && expected_request_y==512))
+            if (osd_pixel !== (expected_request_x>=OSD_X && expected_request_x<OSD_X+256 &&
+                               expected_request_y>=512 && expected_request_y<640) ||
+                osd_frame !== (expected_request_x==OSD_X && expected_request_y==512))
                 $fatal(1,"OSD event alignment at %0d,%0d",x,y);
             if (vblank_start) blanks = blanks + 1;
             // Request the other raster in the active picture. All timing
