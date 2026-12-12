@@ -351,6 +351,18 @@ always @(posedge clk) begin
 	cpu_bs_l <= cpu_bs;
 end
 
+wire read_hit_i0 = cc_en && level1_i && itag0_valid && itag0_match;
+wire read_hit_i1 = cc_en && level1_i && itag1_valid && itag1_match;
+wire read_hit_d0 = cc_en && level1_d && dtag0_valid && dtag0_match && data_cache;
+wire read_hit_d1 = cc_en && level1_d && dtag1_valid && dtag1_match && data_cache;
+
+// Predecode returns to IDLE before the late TG68K chip select arrives.
+wire idle_on_release /* synthesis syn_keep=1 */ =
+    (cpu_sm_state == CPU_SM_IDLE && !cache_clear_req) ||
+    (cpu_sm_state == CPU_SM_READ && (read_hit_i0 || read_hit_i1 || read_hit_d0 || read_hit_d1)) ||
+    cpu_sm_state == CPU_SM_WAIT || cpu_sm_state == CPU_SM_FILLW ||
+    (cpu_sm_state == CPU_SM_FILL2 && !sdr_read_ack);
+
 // cpu side state machine
 always @ (posedge clk, negedge rstn) begin
   if (!rstn) begin
@@ -592,27 +604,26 @@ always @ (posedge clk, negedge rstn) begin
         else begin
            cacheline_ready_i <= #1 cacheline_valid_i;
            cacheline_ready_d <= #1 cacheline_valid_d;
-           cpu_sm_state <= CPU_SM_IDLE;
         end
-        if (cc_en && level1_i && itag0_valid && itag0_match) begin
+        if (read_hit_i0) begin
           // data is already in instruction cache way 0
           cpu_sm_itag_we <= #1 1'b1;
           cacheline_way_i <= #1 1'b0;
           cpu_cache_ack <= #1 1'b1;
 
-        end else if (cc_en && level1_i && itag1_valid && itag1_match) begin
+        end else if (read_hit_i1) begin
           // data is already in instruction cache way 1
           cpu_sm_itag_we <= #1 1'b1;
           cacheline_way_i <= #1 1'b1;
           cpu_cache_ack <= #1 1'b1;
 
-        end else if (cc_en && level1_d && dtag0_valid && dtag0_match && data_cache) begin
+        end else if (read_hit_d0) begin
           // data is already in data cache way 0
           cpu_sm_dtag_we <= #1 1'b1;
           cacheline_way_d <= #1 1'b0;
           cpu_cache_ack <= #1 1'b1;
 
-        end else if (cc_en && level1_d && dtag1_valid && dtag1_match && data_cache) begin
+        end else if (read_hit_d1) begin
           // data is already in data cache way 1
           cpu_sm_dtag_we <= #1 1'b1;
           cacheline_way_d <= #1 1'b1;
@@ -643,9 +654,6 @@ always @ (posedge clk, negedge rstn) begin
         if (cpu_cs) begin
           cacheline_ready_i <= #1 cacheline_valid_i;
           cacheline_ready_d <= #1 cacheline_valid_d;
-          cpu_sm_state <= #1 CPU_SM_WAIT;
-        end else begin
-          cpu_sm_state <= #1 CPU_SM_IDLE;
         end
       end
       CPU_SM_FILL1 : begin
@@ -719,7 +727,7 @@ always @ (posedge clk, negedge rstn) begin
           adr_can_restore <= #1 1'b1;
           adr_release <= #1 1'b1;
           adr_reselected <= #1 cpu_acked;
-          if (!cpu_cs | cpu_acked) begin
+          if (cpu_acked) begin
             cpu_sm_state <= #1 CPU_SM_IDLE;
           end
         end
@@ -734,14 +742,12 @@ always @ (posedge clk, negedge rstn) begin
           cpu_cache_ack <= #1 1'b1;
           read_pair_pending <= #1 1'b0;
         end
-        if (cpu_cs) begin
-          cpu_sm_state <= #1 CPU_SM_FILLW;
-        end else begin
-          cpu_sm_state <= #1 CPU_SM_IDLE;
-        end
       end
       default: cpu_sm_state <= #1 CPU_SM_INIT;
     endcase
+
+    if (!cpu_cs && idle_on_release)
+      cpu_sm_state <= #1 CPU_SM_IDLE;
 
     if (cacheline_clr) begin
       cacheline_valid_i <= #1 1'b0;
