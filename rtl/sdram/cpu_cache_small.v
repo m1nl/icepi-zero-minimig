@@ -380,6 +380,24 @@ wire [3:0] ram_we_early /* synthesis syn_keep=1 */ =
                       !cpu_sm_id && cpu_sm_dlru, !cpu_sm_id && !cpu_sm_dlru});
 wire [3:0] ram_we_combined = {4{cpu_sm_state == CPU_SM_WRITE_32BIT}} & write_hits;
 
+// Prepare both ways while the tags are compared. IDLE uses the predicted
+// way for the live request, READ uses the saved request type and actual tag.
+wire return_idle = cpu_sm_state == CPU_SM_IDLE;
+wire return_ir = return_idle ? cpu_ir : level1_i;
+wire return_upper = pair_cand || cpu_adr[1];
+wire [31:0] way0_data = return_ir ? idram0_cpu_dat_r : ddram0_cpu_dat_r;
+wire [31:0] way1_data = return_ir ? idram1_cpu_dat_r : ddram1_cpu_dat_r;
+
+// For paired reads the low half of the RAM entry is the first CPU word.
+wire [31:0] way0_return /* synthesis syn_keep=1 */ =
+    {way0_data[15:0], return_upper ? way0_data[31:16] : way0_data[15:0]};
+wire [31:0] way1_return /* synthesis syn_keep=1 */ =
+    {way1_data[15:0], return_upper ? way1_data[31:16] : way1_data[15:0]};
+wire select_way0 /* synthesis syn_keep=1 */ = return_idle ?
+    (cpu_ir ? !cacheline_way_i : !cacheline_way_d) :
+    (level1_i ? (itag0_valid && itag0_match) : (dtag0_valid && dtag0_match));
+wire [31:0] cache_return = select_way0 ? way0_return : way1_return;
+
 // cpu side state machine
 always @ (posedge clk, negedge rstn) begin
   if (!rstn) begin
@@ -422,6 +440,13 @@ always @ (posedge clk, negedge rstn) begin
     if (clr || cpu_cache_clear)
       cc_clr_pending <= #1 1'b1;
 
+    // Prepare data independently of hit qualification. Only ACK makes it valid.
+    if ((return_idle && (cpu_ir || (cpu_dr && data_cache))) ||
+        (cpu_sm_state == CPU_SM_READ && (level1_i || data_cache))) begin
+      cpu_dat_r <= cache_return[15:0];
+      cpu_dat_r_hi <= #1 cache_return[31:16];
+    end
+
     // state machine
     case (cpu_sm_state)
       CPU_SM_INIT : begin
@@ -462,26 +487,6 @@ always @ (posedge clk, negedge rstn) begin
           // SDRAM/cache storage puts address + 0 in the lower half.
           sdr_dqm_w <= #1 pair_cand ? 4'b0000 : {2'b11, ~cpu_bs};
           sdr_dat_w <= #1 {pair_cand ? cpu_dat_w_lo : cpu_dat_w, cpu_dat_w};
-        end
-
-        // Prepare the predicted word in parallel with the hit check.
-        // Only a read ACK makes these outputs valid for the CPU.
-        if (cpu_ir) begin
-          if (cacheline_way_i) begin
-              cpu_dat_r <= (pair_cand || cpu_adr[1]) ? idram1_cpu_dat_r[31:16] : idram1_cpu_dat_r[15:0];
-              cpu_dat_r_hi <= #1 idram1_cpu_dat_r[15:0];
-          end else begin
-              cpu_dat_r <= (pair_cand || cpu_adr[1]) ? idram0_cpu_dat_r[31:16] : idram0_cpu_dat_r[15:0];
-              cpu_dat_r_hi <= #1 idram0_cpu_dat_r[15:0];
-          end
-        end else if (cpu_dr && data_cache) begin
-          if (cacheline_way_d) begin
-              cpu_dat_r <= (pair_cand || cpu_adr[1]) ? ddram1_cpu_dat_r[31:16] : ddram1_cpu_dat_r[15:0];
-              cpu_dat_r_hi <= #1 ddram1_cpu_dat_r[15:0];
-          end else begin
-              cpu_dat_r <= (pair_cand || cpu_adr[1]) ? ddram0_cpu_dat_r[31:16] : ddram0_cpu_dat_r[15:0];
-              cpu_dat_r_hi <= #1 ddram0_cpu_dat_r[15:0];
-          end
         end
 
         if (cpu_cs && addr_prefix_match) begin
@@ -582,14 +587,6 @@ always @ (posedge clk, negedge rstn) begin
           local_adr_i <= #1 {cpu_adr_idx, cpu_adr_blk};
           // prepare data for tag
           cpu_sm_tag_dat_w <= #1 {!(itag0_valid && itag0_match), itram_cpu_dat_r[30:0]};
-          // Prepare return data independently of hit/ACK qualification.
-          if (itag0_valid && itag0_match) begin
-            cpu_dat_r <= (pair_cand || cpu_adr[1]) ? idram0_cpu_dat_r[31:16] : idram0_cpu_dat_r[15:0];
-            cpu_dat_r_hi <= #1 idram0_cpu_dat_r[15:0];
-          end else begin
-            cpu_dat_r <= (pair_cand || cpu_adr[1]) ? idram1_cpu_dat_r[31:16] : idram1_cpu_dat_r[15:0];
-            cpu_dat_r_hi <= #1 idram1_cpu_dat_r[15:0];
-          end
         end else local_adr_i <= #1 cacheline_sm_adr_i;
         if (level1_d && data_cache) begin
           cacheline_valid_d <= #1 1'b1;
@@ -598,14 +595,6 @@ always @ (posedge clk, negedge rstn) begin
           local_adr_d <= #1 {cpu_adr_idx, cpu_adr_blk};
           // prepare data for tag
           cpu_sm_tag_dat_w <= #1 {!(dtag0_valid && dtag0_match), dtram_cpu_dat_r[30:0]};
-          // Prepare return data independently of hit/ACK qualification.
-          if (dtag0_valid && dtag0_match) begin
-            cpu_dat_r <= (pair_cand || cpu_adr[1]) ? ddram0_cpu_dat_r[31:16] : ddram0_cpu_dat_r[15:0];
-            cpu_dat_r_hi <= #1 ddram0_cpu_dat_r[15:0];
-          end else begin
-            cpu_dat_r <= (pair_cand || cpu_adr[1]) ? ddram1_cpu_dat_r[31:16] : ddram1_cpu_dat_r[15:0];
-            cpu_dat_r_hi <= #1 ddram1_cpu_dat_r[15:0];
-          end
         end else local_adr_d <= #1 cacheline_sm_adr_d;
         if (cpu_cs)
            cpu_sm_state <= CPU_SM_WAIT;
