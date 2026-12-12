@@ -1,9 +1,28 @@
-# IcePi Zero overclock boot failure
+# FPGA timing and IcePi Zero overclock boot
 
-On 2026-12-12, an IcePi Zero running core 0.0.21 booted on hardware with
-overclock enabled after we gave three TG68K request decoders a one-cycle
-timing requirement. The same RTL had stopped at a green screen with placement
-costs 3 and 1. **This is a working hardware reference. Timing remains open.**
+**Adding the three `MULTICYCLE ... 1X` constraints in `4eb4ee7` allowed
+IcePi Zero to boot on hardware with overclock enabled.** On 2026-12-12,
+the same core 0.0.21 RTL had stopped at a green screen with placement costs
+3 and 1. We kept cost 3 and tightened the deadlines for `ram_req`,
+`sel_rtg_d` and `sel_akiko_d`. Keep these constraints even when they
+increase the reported timing score. The boot test passed with negative
+slack still present.
+
+## Summary of timing changes
+
+| Area | Change and timing rationale |
+|---|---|
+| [SDRAM](rtl/sdram/sdram_ctrl.v) | Decode initialization commands in `ph10` for issue through `sd_cmd_next` in `ph11`. Register `readcache_fill` alongside the incoming data. |
+| [CPU cache](rtl/sdram/cpu_cache_small.v) | Simplify RAM address selection and cache-line prediction. Prepare write data, byte masks and non-bank address bits early. Keep bank selection tied to write acceptance. Predecode FSM returns to idle and RAM write enables, and prepare both read ways during tag comparison. |
+| [CFIDE](rtl/host/cfide.vhd) | Register USB loader requests and defer pointer updates. Register the SPI divider terminal count and separate reload, enable and decrement logic. SPI transaction initiation still uses the live host request. |
+| [TG68K wrapper](rtl/soc/TG68K.vhd) | Guard RTG and Akiko accesses against instruction fetches. Constrain the three early request decoders to 1X and limit routing delay on the RTG ACK and CPU enable nets. |
+| [RTG video](rtl/rtg/rtg_video.v) | Test bit 5 of the saturating 32-cycle drain counter. Allow 2X on selected owner and opposite-bank paths into the address registers. Keep same-bank row updates at 1X. |
+| [FleaOhm audio](fpga/fleaohm/fleaohm.lpf) | Allow 2X from PWM `muxtoggle` to `scaledin[*]`. Both update on the same enable every 31 system clocks. |
+
+IcePi Zero, IcePi Zero XL, FleaOhm and Flea E5 use Diamond placement cost
+3 (`-t 3`) and share the TG68K and RTG timing preferences. The **1X CPU
+decoder change** restored boot. The later **2X RTG changes** apply to
+framebuffer address updates and have separate timing evidence below.
 
 ## What changed at the clock edge
 
@@ -127,3 +146,37 @@ one net in TRACE and that the nets still drive the CPU enable.
 
 The tested MAXDELAY bitstream had SHA-256
 `6f6d107fed1cbb1f1d21b9444bbf4ee4caa18bf92d2ac91a8e072d5e9c215c8d`.
+
+## RTG address timing
+
+In [rtg_video.v](rtl/rtg/rtg_video.v), `owner` selects both the inputs to
+the shared address calculation and the bank that captures `next_addr` on
+an SDRAM ACK. Frame initialization loads both addresses directly from their
+configured bases. The [IcePi Zero LPF](fpga/icepi-zero/icepi-zero.lpf)
+contains two groups of 2X preferences.
+
+* `52831a0` covers `owner` to `addr_top[*]` and `addr_bottom[*]`. Fetches
+  drain before ownership changes, and the next ACK comes at least four
+  clocks after slot allocation. Live requests and SDRAM address paths
+  retain their single-cycle deadlines.
+* `0f334c3` covers `row_left_bottom[*]` and `row_base_bottom[*]` to
+  `addr_top[*]`, plus the symmetric top-to-bottom paths. A Yosys SAT
+  check varied each source independently and proved that the opposite
+  address register's next value stayed unchanged. The same check found
+  real dependencies within each bank. Revisit these exceptions if the
+  selection, write enables or initialization sequence changes.
+
+We tested the four cross-bank preferences by rerunning TRACE on the
+unchanged cost-3 routes for core 0.1.0 at `a009a36`. Both 2X and
+`BLOCK PATH` removed the same reported setup failures. We chose 2X to
+retain a finite setup deadline and hold checks.
+
+| Board | RTG setup failures before → after | Worst cross-bank setup | Worst cross-bank hold |
+|---|---:|---:|---:|
+| IcePi Zero | 165 → 116 | +8.023 ns | +1.162 ns |
+| FleaOhm | 6 → 5 | +8.745 ns | +1.166 ns |
+
+These counts exclude TG68K and HDMI ×5. On IcePi Zero, 28 same-bank
+row-to-address failures remained. Changing the preferences on an existing
+route changes which paths TRACE flags. A fresh placement can change the
+delays themselves.

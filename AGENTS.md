@@ -5,7 +5,7 @@
 Only **IcePi Zero, IcePi Zero XL and FleaFPGA Ohm** are supported and verified working. Other boards are retained for historical reasons and are out of scope unless explicitly requested.
 
 - `rtl/`: hardware sources. Shared integration lives in `rtl/soc/`; chipset, SDRAM, HDMI and RTG logic have separate directories.
-- `fpga/icepi-zero/`, `fpga/fleaohm/`: board projects, Diamond build scripts, SDC timing constraints and LPF pin/placement constraints.
+- `fpga/icepi-zero/`, `fpga/icepi-zero-xl/`, `fpga/fleaohm/`: board projects, Diamond build scripts, SDC and LPF timing constraints, pin assignments and placement preferences.
 - `fw/`: controller and boot firmware; `fw/ctrl_832/` supplies OSD and storage handling.
 - `amiga_sw/rtg/`: Picasso96 assembly driver, dependency downloader and driver simulations.
 - `bench/`: RTL simulations, resource assessments and historical reproductions. Consult `bench/README.md` before choosing tests.
@@ -17,7 +17,7 @@ Initialize required submodules with `git submodule update --init --recursive`. C
 
 Run from the repository root:
 
-- `./fpga/icepi-zero/build.sh`: build the standard IcePi Zero project using Lattice Diamond and `grc`; use `build_xl.sh` for XL.
+- `./fpga/icepi-zero/build.sh` and `./fpga/icepi-zero-xl/build.sh` build the standard and XL projects using Lattice Diamond and `grc`.
 - `./fpga/fleaohm/build.sh`: build the FleaOhm project.
 - `make -C amiga_sw/rtg` builds one driver and transfer ADF for runtime selection of either RTG raster. Requires installed vasm. Missing headers download into `.deps/`.
 - `make -C amiga_sw/rtg test`: simulate driver callbacks on TG68K/RTG hardware using GHDL and Icarus Verilog.
@@ -33,6 +33,32 @@ Preserve indentation, tabs, line endings and HDL dialect. Separate functional ch
 ## Testing Guidelines
 
 Name HDL benches `*_tb.v` or `*_tb.sv`. Add behavior-focused regression coverage for changed interfaces, boundary conditions and reset/restart behavior. Keep driver tests in `amiga_sw/rtg/tests/` and firmware tests beside their firmware. Historical benches may target obsolete RTL. Simulation success does not establish FPGA timing closure: inspect the selected board's build and timing reports.
+
+## Diamond Timing Analysis
+
+Read [TIMING.md](TIMING.md) before changing timing preferences. Keep the 1X TG68K paths to `ram_req`, `sel_rtg_d` and `sel_akiko_d`. They restored overclocked boot on IcePi Zero even though timing violations remain.
+
+### Reading slack
+
+- Look under `fpga/<board>/Minimig_*/`. During routing, quote the latest `Estimated worst slack/total negative slack` in the `.par` as provisional WNS/TNS in ns. For a completed build, check `PAR_SUMMARY` for zero unrouted connections and verify that the routed `.ncd`, generated `.prf` and `.twr` belong to the same run. Interrupted builds can leave an older route beside newer preferences.
+- Read setup and hold separately in the post-route `.twr`. For each preference record items scored, errors and worst slack. Treat `exceeds requirements by` as negative and `meets requirements by` as positive. Take the minimum signed slack across the selected paths. Report `MAXDELAY NET` margins separately from register paths.
+- Quote TRACE's `Cumulative negative slack` separately from its timing score. Convert the positive magnitude in ps to signed ns by dividing by −1000. Keep report options identical across comparisons. Counts and totals can change with reporting limits. Label sums over listed paths as partial.
+- For routine triage exclude HDMI ×5 (`clk_tmds`, `auxclks[0]` and serializer ×5 paths) from the path breakdown. State exclusions and label full-design totals. When skipping TG68K internals, keep CPU-to-peripheral and cache crossings visible unless explicitly excluded.
+
+### Tracing and rechecking paths
+
+In a scratch directory, copy the routed NCD (avoid `*_map.ncd`) and matching PRF as `route.ncd` and `route.prf`. In Bash, set `bindir` to Diamond's `bin/lin64` directory and run `source "$bindir/diamond_env"`. Check speed grades against the original TWR command line. These examples expand setup failures and then isolate a single-cycle CFIDE path for setup and hold.
+
+```sh
+trce -e 32000 -gt -sp 6 -o expanded.twr route.ncd route.prf
+cp route.prf focus.prf
+echo 'MULTICYCLE FROM CELL "virtual_top/hostcpu/addr*" TO CELL "virtual_top/mycfide/ack" 1.000000 X ;' >> focus.prf
+trce -v 3 -gt -sethld -sp 6 -sphld m -o focus.twr route.ncd focus.prf
+```
+
+- Group failures by clock, source and destination register family. Retain the worst exact endpoints and TWR line. Trace the physical path back to RTL using the effective deadline, skew, setup/hold requirement, logic levels, logic/route split and largest `ROUTE` delays with fanout.
+- The default verbose report shows only 64 items per preference. Even expanded reports can hit the cap. A missing path does not prove a fix. Use the actual cycle count in a scratch preference, verify nonzero items scored and compare both the original endpoints and the new worst path in that family. Keep diagnostic overrides out of production constraints.
+- Save the baseline before rebuilding. Record revision, core version, board and placement cost (`.p2t`). To isolate a constraint change, rerun TRACE on the same route. To compare routing, use equivalent deadlines on both routes and report before/after slack and physical delay. Verify multicycle assumptions against RTL capture enables and recheck hold. Record hardware results separately.
 
 ## USB HID Host
 

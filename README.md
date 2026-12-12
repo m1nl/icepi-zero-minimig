@@ -208,10 +208,11 @@ $ openFPGALoader -b icepi-zero --write-flash fpga/icepi-zero/Minimig_IcePi-Zero/
 * copy `832OSDU0.bin` file to root directory of your SD card
 * refer to original instructions in the [FleaFPGA-JTAG flasher repository](https://github.com/XarkLabs/FleaFPGA-JTAG) on how to flash bitstream
 
-### Building minimig-mist from sources
+### Building Minimig AGA from source
 
 * checkout the source 
 * download / install [Lattice Diamond](https://www.latticesemi.com/en/Products/DesignSoftwareAndIP/FPGAandLDS/LatticeDiamond)
+* ensure `diamondc` and `grc` are on your `PATH` when using the board build scripts
 * compile firmware and prepare boot ROM
 ```
 git submodule update --init --recursive
@@ -299,6 +300,8 @@ CD audio playback is not available.
 * for modern AGA games / demos (Outrun port by Reassembler / DoomAttack) : CPU=68020, Chipset=AGA, chipRAM=2MB, slowRAM=0MB, fastRAM=FULL, Turbo=FULL, Overclock=ON, Kickstart 3.1
 
 For Workbench usage, you can try turning TURBO=FULL for a speed increase.
+
+IcePi Zero has successfully booted with `Overclock=ON`, though timing closure remains incomplete. See the [FPGA timing notes](TIMING.md) for details.
 
 ### Notes regarding games compatiblity
 
