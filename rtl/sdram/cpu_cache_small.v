@@ -363,6 +363,23 @@ wire idle_on_release /* synthesis syn_keep=1 */ =
     cpu_sm_state == CPU_SM_WAIT || cpu_sm_state == CPU_SM_FILLW ||
     (cpu_sm_state == CPU_SM_FILL2 && !sdr_read_ack);
 
+// RAM way order is I0, I1, D0, D1. Update every valid matching way.
+wire [3:0] write_hits = {itag0_match && itag0_valid, itag1_match && itag1_valid,
+                         dtag0_match && dtag0_valid, dtag1_match && dtag1_valid};
+wire fill_inhibit = cache_inhibit || (!data_cache && level1_d);
+wire fill_first = cpu_sm_state == CPU_SM_FILL1 && sdr_read_ack && !fill_inhibit;
+wire fill_next  = cpu_sm_state == CPU_SM_FILL2 && sdr_read_ack;
+
+// Keep the late CPU select out of ordinary writes and burst fills.
+// The first beat selects a victim. Subsequent beats use the saved way.
+wire [3:0] ram_we_early /* synthesis syn_keep=1 */ =
+    ({4{cpu_sm_state == CPU_SM_WRITE}} & write_hits) |
+    ({4{fill_first}} & {cpu_ir && itag_lru, cpu_ir && !itag_lru,
+                       !cpu_ir && dtag_lru, !cpu_ir && !dtag_lru}) |
+    ({4{fill_next}} & {cpu_sm_id && cpu_sm_ilru, cpu_sm_id && !cpu_sm_ilru,
+                      !cpu_sm_id && cpu_sm_dlru, !cpu_sm_id && !cpu_sm_dlru});
+wire [3:0] ram_we_combined = {4{cpu_sm_state == CPU_SM_WRITE_32BIT}} & write_hits;
+
 // cpu side state machine
 always @ (posedge clk, negedge rstn) begin
   if (!rstn) begin
@@ -397,11 +414,10 @@ always @ (posedge clk, negedge rstn) begin
     sdr_read_req    <= #1 1'b0;
     cpu_sm_itag_we  <= #1 1'b0;
     cpu_sm_dtag_we  <= #1 1'b0;
-    cpu_sm_iram0_we <= #1 1'b0;
-    cpu_sm_iram1_we <= #1 1'b0;
-    cpu_sm_dram0_we <= #1 1'b0;
-    cpu_sm_dram1_we <= #1 1'b0;
     cpu_cache_ack   <= #1 1'b0;
+
+    {cpu_sm_iram0_we, cpu_sm_iram1_we, cpu_sm_dram0_we, cpu_sm_dram1_we}
+        <= #1 ram_we_early | ({4{cpu_cs}} & ram_we_combined);
 
     if (clr || cpu_cache_clear)
       cc_clr_pending <= #1 1'b1;
@@ -536,10 +552,6 @@ always @ (posedge clk, negedge rstn) begin
             // ACK must be consumed before accepting another request.
             cpu_sm_state <= #1 CPU_SM_WAIT;
           end
-          cpu_sm_iram0_we <= #1 itag0_match && itag0_valid /*&& !cc_fr*/;
-          cpu_sm_iram1_we <= #1 itag1_match && itag1_valid /*&& !cc_fr*/;
-          cpu_sm_dram0_we <= #1 dtag0_match && dtag0_valid /*&& !cc_fr*/;
-          cpu_sm_dram1_we <= #1 dtag1_match && dtag1_valid /*&& !cc_fr*/;
           cpu_cache_ack <= #1 1'b1;
         end
       end
@@ -558,10 +570,6 @@ always @ (posedge clk, negedge rstn) begin
           (cpu_adr_blk_l[0] ? {cpu_bs_l, 2'b00} : {2'b00, cpu_bs_l});
         cpu_sm_mem_dat_w <= #1 (unaligned_write_combine && !cpu_pair) ?
           {cpu_dat_l, cpu_dat_l} : sdr_dat_w;
-        cpu_sm_iram0_we <= #1 itag0_match && itag0_valid /*&& !cc_fr*/;
-        cpu_sm_iram1_we <= #1 itag1_match && itag1_valid /*&& !cc_fr*/;
-        cpu_sm_dram0_we <= #1 dtag0_match && dtag0_valid /*&& !cc_fr*/;
-        cpu_sm_dram1_we <= #1 dtag1_match && dtag1_valid /*&& !cc_fr*/;
         cpu_sm_state <= #1 CPU_SM_IDLE;
       end
       CPU_SM_READ : begin
@@ -687,7 +695,7 @@ always @ (posedge clk, negedge rstn) begin
           cpu_dat_r <= #1 sdr_dat_r;
           cpu_dat_r_hi <= #1 sdr_dat_r;
           read_pair_pending <= #1 cpu_pair;
-          if (cache_inhibit || (!data_cache && level1_d)) begin
+          if (fill_inhibit) begin
             // don't update cache if caching is inhibited
             if (level1_i) cacheline_valid_i <= #1 1'b0;
             if (level1_d) cacheline_valid_d <= #1 1'b0;
@@ -697,10 +705,6 @@ always @ (posedge clk, negedge rstn) begin
             cpu_sm_dtag_we <= #1 !cpu_ir;
             // cache line fill 1st word
             cpu_sm_mem_dat_w <= #1 { sdr_dat_r, sdr_dat_r };
-            cpu_sm_iram0_we <= #1  itag_lru &&  cpu_ir;
-            cpu_sm_iram1_we <= #1 !itag_lru &&  cpu_ir;
-            cpu_sm_dram0_we <= #1  dtag_lru && !cpu_ir;
-            cpu_sm_dram1_we <= #1 !dtag_lru && !cpu_ir;
             cpu_sm_state <= #1 CPU_SM_FILL2;
           end
         end
@@ -718,10 +722,6 @@ always @ (posedge clk, negedge rstn) begin
           if (level1_i) local_adr_i[2:0] <= #1 local_adr_i[2:0] + 3'd1;
           if (level1_d) local_adr_d[2:0] <= #1 local_adr_d[2:0] + 3'd1;
           cpu_sm_bs <= #1 ~cpu_sm_bs;
-          cpu_sm_iram0_we <= #1  cpu_sm_ilru &&  cpu_sm_id;
-          cpu_sm_iram1_we <= #1 !cpu_sm_ilru &&  cpu_sm_id;
-          cpu_sm_dram0_we <= #1  cpu_sm_dlru && !cpu_sm_id;
-          cpu_sm_dram1_we <= #1 !cpu_sm_dlru && !cpu_sm_id;
         end else begin
           // Hold until CS drops unless it dropped earlier in this burst.
           adr_can_restore <= #1 1'b1;
