@@ -123,7 +123,6 @@ reg           cc_en;
 reg           cc_fr;
 // cpu address
 reg  [26+addr_prefix_bits-1:0] cpu_adr_l;
-reg  [ 3-1:0] cpu_adr_blk_ptr;
 wire [ 3-1:0] cpu_adr_blk;
 wire [ 3-1:0] cpu_adr_blk_l;
 wire [ 8-1:0] cpu_adr_idx;
@@ -223,6 +222,9 @@ wire          sdr_dtag1_valid;
 
 // The two-bit word index wraps within the current 16-byte line.
 wire [1:0] next_line_word = cpu_adr[3:2] + ((pair_cand || cpu_adr[1]) ? 2'd1 : 2'd0);
+
+reg           was_idle;
+reg  [1:0]    idle_next_word;
 
 reg  [26-1:2] cacheline_adr_i;
 reg           cacheline_valid_i;
@@ -370,6 +372,7 @@ always @ (posedge clk, negedge rstn) begin
 
     cache_init_done_seen <= #1 1'b0;
   end else begin
+    was_idle <= #1 cpu_sm_state == CPU_SM_IDLE;
     exit_adr <= #1 cpu_adr[11:1];
     adr_cs <= #1 cpu_cs;
     adr_restore <= #1 cpu_restore;
@@ -416,12 +419,12 @@ always @ (posedge clk, negedge rstn) begin
         cpu_acked <= #1 1'b0;
         cpu_pair <= #1 pair_cand;
         cpu_adr_l <= cpu_adr;
-        cpu_adr_blk_ptr <= #1 cpu_adr_blk;
         // Preserve the original address through WAIT_LOWORD and WRITE_32BIT.
         local_adr_i <= #1 cpu_adr[11:1];
         local_adr_d <= #1 cpu_adr[11:1];
         adr_can_restore <= #1 1'b1;
         level1_i <= cpu_ir;
+        idle_next_word <= #1 next_line_word;
 
         // Prepare a possible write while the previous request is acknowledged.
         // Keep bank bits on the accepted write below for SDRAM/RTG arbitration.
@@ -454,11 +457,6 @@ always @ (posedge clk, negedge rstn) begin
         end
 
         if (cpu_cs && addr_prefix_match) begin
-          // A fast hit already matches [25:4]. READ installs the full prediction on a miss.
-          if (!cpu_we) begin
-            if (cpu_ir) cacheline_adr_i[3:2] <= #1 next_line_word;
-            if (cpu_dr) cacheline_adr_d[3:2] <= #1 next_line_word;
-          end
           if (cpu_we) begin
             if (sdr_write_req == sdr_write_ack) begin
               cpu_cache_ack <= #1 1'b1;
@@ -507,20 +505,21 @@ always @ (posedge clk, negedge rstn) begin
         sdr_dat_w[31:16] <= #1 cpu_dat_w;
         if (itag0_match || itag1_match) cacheline_ready_i <= #1 0;
         if (dtag0_match || dtag1_match) cacheline_ready_d <= #1 0;
+        // A combined write stays in one cache line. Keep the first tag
+        // and index while preparing the second word, even with CS low.
+        cpu_adr_l[3:1] <= cpu_adr_blk;
+        if (!cpu_adr_blk[0]) begin
+          // The two words occupy different RAM entries. Prepare the first.
+          cpu_sm_bs <= #1 {~sdr_dqm_w[1:0], 2'b00};
+          cpu_sm_mem_dat_w[31:16] <= #1 sdr_dat_w[15:0];
+        end else begin
+          cpu_sm_bs <= #1 {cpu_bs, ~sdr_dqm_w[1:0]};
+          cpu_sm_mem_dat_w <= #1 {cpu_dat_w, sdr_dat_w[15:0]};
+        end
         if (cpu_cs) begin
-          cpu_adr_l <= cpu_adr;
-          cpu_adr_blk_ptr <= #1 cpu_adr_blk;
-          // on hit update cache, on miss no update neccessary; tags don't get updated on writes
           if (!cpu_adr_blk[0]) begin
-            // unaligned 32 bit write, hi word
-            cpu_sm_bs <= #1 {~sdr_dqm_w[1:0], 2'b00};
-            cpu_sm_mem_dat_w[31:16] <= #1 sdr_dat_w[15:0];
             cpu_sm_state <= #1 CPU_SM_WRITE;
           end else begin
-            // aligned 32 bit write, do it in one step
-            cpu_sm_bs <= #1 {cpu_bs, ~sdr_dqm_w[1:0]};
-            cpu_sm_mem_dat_w <= #1 {cpu_dat_w, sdr_dat_w[15:0]};
-            cpu_adr_blk_ptr <= #1 cpu_adr_blk;
             sdr_write_req <= !sdr_write_req;
             // ACK must be consumed before accepting another request.
             cpu_sm_state <= #1 CPU_SM_WAIT;
@@ -544,19 +543,17 @@ always @ (posedge clk, negedge rstn) begin
           cacheline_ready_d <= #1 0;
         end else local_adr_d <= #1 cacheline_sm_adr_d;
         cpu_sm_bs <= #1 cpu_pair ? 4'b1111 :
-          (cpu_adr_blk_ptr[0] ? {cpu_bs_l, 2'b00} : {2'b00, cpu_bs_l});
+          (cpu_adr_blk_l[0] ? {cpu_bs_l, 2'b00} : {2'b00, cpu_bs_l});
         cpu_sm_mem_dat_w <= #1 (unaligned_write_combine && !cpu_pair) ?
           {cpu_dat_l, cpu_dat_l} : sdr_dat_w;
         cpu_sm_iram0_we <= #1 itag0_match && itag0_valid /*&& !cc_fr*/;
         cpu_sm_iram1_we <= #1 itag1_match && itag1_valid /*&& !cc_fr*/;
         cpu_sm_dram0_we <= #1 dtag0_match && dtag0_valid /*&& !cc_fr*/;
         cpu_sm_dram1_we <= #1 dtag1_match && dtag1_valid /*&& !cc_fr*/;
-        cpu_adr_blk_ptr <= #1 cpu_adr_blk;
         cpu_sm_state <= #1 CPU_SM_IDLE;
       end
       CPU_SM_READ : begin
         cpu_adr_l <= cpu_adr;
-        cpu_adr_blk_ptr <= #1 cpu_adr_blk;
         cpu_pair <= #1 pair_cand;
         if (level1_i) begin
           cacheline_valid_i <= #1 1'b1;
@@ -634,6 +631,12 @@ always @ (posedge clk, negedge rstn) begin
         end
       end
       CPU_SM_WAIT : begin
+        // Only a fast hit goes directly from IDLE to WAIT. Commit its
+        // saved index once, even if the CPU has already dropped CS.
+        if (was_idle) begin
+          if (level1_i) cacheline_adr_i[3:2] <= #1 idle_next_word;
+          else cacheline_adr_d[3:2] <= #1 idle_next_word;
+        end
         local_adr_i <= #1 cpu_adr[11:1];
         local_adr_d <= #1 cpu_adr[11:1];
         adr_wait <= #1 1'b1;
@@ -718,7 +721,6 @@ always @ (posedge clk, negedge rstn) begin
           adr_reselected <= #1 cpu_acked;
           if (!cpu_cs | cpu_acked) begin
             cpu_sm_state <= #1 CPU_SM_IDLE;
-            cpu_adr_blk_ptr <= #1 cpu_adr_blk; // if CS already activated during fill
           end
         end
       end
