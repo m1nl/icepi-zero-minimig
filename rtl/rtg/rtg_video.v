@@ -337,7 +337,7 @@ localparam DRAIN_TOP      = 7;
 localparam RUN_BOTTOM     = 8;
 
 reg [3:0] state;
-reg [5:0] quiet;
+reg [5:0] quiet; // Saturates at 32, so bit 5 alone marks the end of the quiet period.
 
 localparam PREPARE_COUNT_BITS = PREPARE_DELAY > 0 ? $clog2(PREPARE_DELAY + 1) : 1;
 
@@ -505,7 +505,7 @@ always @(posedge clk_sys or negedge resetn_sys) begin
       end
 
       if (fetch_ack || fetch_fill) quiet <= 0;
-      else if (quiet != 32) quiet <= quiet + 1'b1;
+      else if (!quiet[5]) quiet <= quiet + 1'b1;
 
       if (!frame_ready &&
           (state == RUN_TOP || state == DRAIN_TOP || state == RUN_BOTTOM) &&
@@ -519,7 +519,7 @@ always @(posedge clk_sys or negedge resetn_sys) begin
           quiet <= 0;
           prepare_count <= 0;
         end
-        DRAIN: if (prepare_count >= PREPARE_DELAY && quiet == 32 && !fetch_ack && !fetch_fill) begin
+        DRAIN: if (prepare_count >= PREPARE_DELAY && quiet[5] && !fetch_ack && !fetch_fill) begin
           fifo_reset <= 1;
           state <= RESET_FIFO;
         end
@@ -592,7 +592,7 @@ always @(posedge clk_sys or negedge resetn_sys) begin
           state <= DRAIN_BOTTOM;
           quiet <= 0;
         end
-        DRAIN_BOTTOM: if (quiet == 32 && !fetch_ack && !fetch_fill) begin
+        DRAIN_BOTTOM: if (quiet[5] && !fetch_ack && !fetch_fill) begin
           owner <= 0;
           state <= RUN_TOP;
         end
@@ -600,7 +600,7 @@ always @(posedge clk_sys or negedge resetn_sys) begin
           state <= DRAIN_TOP;
           quiet <= 0;
         end
-        DRAIN_TOP: if (quiet == 32 && !fetch_ack && !fetch_fill && has_bottom) begin
+        DRAIN_TOP: if (quiet[5] && !fetch_ack && !fetch_fill && has_bottom) begin
           owner <= 1;
           state <= RUN_BOTTOM;
         end
