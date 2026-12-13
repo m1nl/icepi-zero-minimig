@@ -25,8 +25,10 @@ fpga/*/db/
 fpga/*/incremental_db/
 greybox_tmp/
 
-# build script shouldn't be in repo
+# Keep the root build script and ignore packaged releases
 build.sh
+!/build.sh
+/dist/
 
 # ignore generated version file
 rtl/minimig/minimig_version.vh

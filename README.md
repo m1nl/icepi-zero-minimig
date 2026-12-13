@@ -220,6 +220,8 @@ make -C fw
 ```
 * copy `832OSDU0.bin` file to root directory of your SD card
 * build the core using a board script or the corresponding Lattice Diamond GUI project
+* run `./build.sh --version 0.1.0` to build the [RTG disk image](#building-the-rtg-driver), controller firmware and cores for IcePi Zero, IcePi Zero XL, FleaOhm and Flea E5. The version applies to both CORE and FW. The script puts `minimig-rtg.adf`, `832OSDU0.bin` and four `minimig-<board>-0.1.0.bit` files in `dist/`.
+* run `./build.sh --copy-only --version 0.1.0` to package all six existing files without rebuilding. Use the version they were built with. The script labels the bitstreams without checking embedded versions.
 * for IcePi Zero flash bitstream to flash memory using openFPGALoader
 ```
 $ openFPGALoader -b icepi-zero --write-flash fpga/icepi-zero/Minimig_IcePi-Zero/minimig_icepi-zero_Minimig_IcePi-Zero.bit
