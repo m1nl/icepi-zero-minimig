@@ -1,6 +1,7 @@
 *
 !build.sh
 !build.tcl
+!/diamondc.grc
 !build_xl.sh
 !build_xl.tcl
 !*.sdc
