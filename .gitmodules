@@ -3,7 +3,7 @@
 	url = https://github.com/m1nl/TG68K.C.git
 [submodule "EightThirtyTwo"]
 	path = EightThirtyTwo
-	url = https://github.com/m1nl/EightThirtyTwo
+	url = https://github.com/robinsonb5/EightThirtyTwo/
 [submodule "rtl/fpga-toccata"]
 	path = rtl/fpga-toccata
 	url = https://github.com/m1nl/fpga-toccata.git

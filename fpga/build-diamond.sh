@@ -37,9 +37,12 @@ while (( $# )); do
     shift
 done
 
-# The three projects all read the same generated boot ROM during synthesis.
+# All boards share the EightThirtyTwo libraries and generated boot ROM.
 exec 9>"$repo_dir/fw/ctrl_boot_832/.diamond-build.lock"
 flock 9
+if [[ ${EIGHTTHIRTYTWO_READY:-0} != 1 ]]; then
+    make -C "$repo_dir/fw" toolchain
+fi
 make -C "$repo_dir/fw/ctrl_boot_832"
 cd "$board_dir"
 grc --config=diamondc.grc diamondc build.tcl "${diamond_args[@]}"

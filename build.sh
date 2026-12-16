@@ -73,8 +73,14 @@ stage_file() {
 }
 
 if ! "$copy_only"; then
-    make -C amiga_sw/rtg minimig-rtg.adf
-    make -C fw/ctrl_832 832OSDU0.bin
+    # EightThirtyTwo cleans its libraries on every build. Release the lock
+    # before the board scripts acquire it for boot ROM generation and Diamond.
+    {
+        flock 9
+        make -C fw toolchain
+        make -C amiga_sw/rtg minimig-rtg.adf
+        make -C fw/ctrl_832 832OSDU0.bin
+    } 9>fw/ctrl_boot_832/.diamond-build.lock
 fi
 stage_file amiga_sw/rtg/minimig-rtg.adf
 stage_file fw/ctrl_832/832OSDU0.bin
@@ -85,7 +91,7 @@ for path in "${bitfiles[@]}"; do
     if ! "$copy_only"; then
         echo "Building $board ($version)"
         touch "$stage/start"
-        "./fpga/$board/build.sh" "${version_args[@]}"
+        EIGHTTHIRTYTWO_READY=1 "./fpga/$board/build.sh" "${version_args[@]}"
         if [[ ! $bit -nt $stage/start ]]; then
             echo "$board did not produce a new $bit" >&2
             exit 1
