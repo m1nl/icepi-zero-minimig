@@ -166,7 +166,8 @@ reg  [26-1:0] slot2_addr;
 reg  [16-1:0] sdata_reg;
 reg  [16-1:0] sdata_out;
 reg  [16-1:0] sdata_next;
-reg           sdata_oe;
+// Keep one registered tri-state control per DQ pin for I/O packing.
+reg  [16-1:0] sdata_oe /* synthesis syn_preserve=1 syn_useioff=1 */;
 wire          ccache_fill;
 wire          ccachehit;
 wire          cpuCSn;
@@ -597,7 +598,12 @@ end
 // 22 downto 10: row
 // 9 downto 1: column
 
-assign sdata = sdata_oe ? sdata_out : 16'bzzzzzzzzzzzzzzzz;
+genvar dq_bit;
+generate
+	for (dq_bit = 0; dq_bit < 16; dq_bit = dq_bit + 1) begin : gen_sdata
+		assign sdata[dq_bit] = sdata_oe[dq_bit] ? sdata_out[dq_bit] : 1'bz;
+	end
+endgenerate
 
 reg [ 13-1:0] sdaddr_next;
 reg [3:0] sd_cmd_next = CMD_INHIBIT;
@@ -630,7 +636,7 @@ always @ (posedge sysclk) begin
 		sd_cmd_next               <= #1 CMD_INHIBIT;
 		sd_cmd                    <= #1 CMD_INHIBIT;
 	end
-	sdata_oe                    <= #1 1'b0;
+	sdata_oe                    <= #1 16'h0000;
 	sd_cmd_next                 <= #1 CMD_INHIBIT;
 	sdaddr                      <= sdaddr_next;
 	sdata_out                   <= sdata_next;
@@ -646,7 +652,7 @@ always @ (posedge sysclk) begin
 		sdram_state[ph0] : begin
 			cache_fill_2          <= #1 1'b1; // slot 2
 			if(slot2_write) begin // Write cycle
-				sdata_oe            <= #1 1'b1;
+				sdata_oe            <= #1 16'hffff;
 				ba                  <= #1 slot2_bank;
 				sd_cmd              <= #1 CMD_WRITE;
 				dqm                 <= #1 slot2_dqm;
@@ -767,7 +773,7 @@ always @ (posedge sysclk) begin
 				slot1_dqm2 <= #1 writebuffer_dqm2;
 			end
 			if(slot2_write) begin // Write cycle (2nd word)
-				sdata_oe            <= #1 1'b1;
+				sdata_oe            <= #1 16'hffff;
 				ba                  <= #1 slot2_bank;
 				dqm                 <= #1 slot2_dqm2;
 				sd_cmd              <= #1 CMD_WRITE;
@@ -827,7 +833,7 @@ always @ (posedge sysclk) begin
 				ba                  <= #1 slot1_bank;
 				dqm                 <= #1 slot1_dqm;
 				sd_cmd              <= #1 CMD_WRITE;
-				sdata_oe            <= #1 1'b1;
+				sdata_oe            <= #1 16'hffff;
 			end
 
 			if(fast_write && !cpu_write_queue && slot1_write && (slot2_write || slot2_type == IDLE)) begin // Write cycle (2nd word)
@@ -846,7 +852,7 @@ always @ (posedge sysclk) begin
 			if(fast_write && !cpu_write_queue && slot1_write && (slot2_write || slot2_type == IDLE)) begin // Write cycle (2nd word)
 				if(slot1_type == CHIP || slot1_type == HOST) snoop_act <= #1 1'b1;
 				ba                  <= #1 slot1_bank;
-				sdata_oe            <= #1 1'b1;
+				sdata_oe            <= #1 16'hffff;
 				sd_cmd              <= #1 CMD_WRITE;
 				dqm                 <= #1 slot1_dqm2;
 				slot1_write         <= #1 1'b0;
@@ -879,7 +885,7 @@ always @ (posedge sysclk) begin
 				ba                  <= #1 slot1_bank;
 				dqm                 <= #1 slot1_dqm;
 				sd_cmd              <= #1 CMD_WRITE;
-				sdata_oe            <= #1 1'b1;
+				sdata_oe            <= #1 16'hffff;
 			end
 			cache_fill_1          <= #1 1'b1;
 
@@ -956,7 +962,7 @@ always @ (posedge sysclk) begin
 		sdram_state[ph10] : begin
 			if(slot1_write) begin // Write cycle (2nd word)
 				ba              <= #1 slot1_bank;
-				sdata_oe            <= #1 1'b1;
+				sdata_oe            <= #1 16'hffff;
 				sd_cmd              <= #1 CMD_WRITE;
 				dqm                 <= #1 slot1_dqm2;
 			end
@@ -1027,7 +1033,7 @@ always @ (posedge sysclk) begin
 				end
 			end
 			if(fast_write && !cpu_write_queue && slot2_write && (slot1_write || slot1_type == IDLE)) begin // Write cycle
-				sdata_oe            <= #1 1'b1;
+				sdata_oe            <= #1 16'hffff;
 				ba                  <= #1 slot2_bank;
 				sd_cmd              <= #1 CMD_WRITE;
 				dqm                 <= #1 slot2_dqm;
@@ -1043,7 +1049,7 @@ always @ (posedge sysclk) begin
 		sdram_state[ph13] : begin
 			cache_fill_1          <= #1 1'b1;
 			if(fast_write && !cpu_write_queue && slot2_write && (slot1_write || slot1_type == IDLE)) begin // Write cycle (2nd word)
-				sdata_oe            <= #1 1'b1;
+				sdata_oe            <= #1 16'hffff;
 				ba                  <= #1 slot2_bank;
 				dqm                 <= #1 slot2_dqm2;
 				sd_cmd              <= #1 CMD_WRITE;
@@ -1089,7 +1095,7 @@ always @ (posedge sysclk) begin
 			ba <= #1 sdram_state[ph11] ? slot1_bank : slot2_bank;
 			dqm <= #1 append_dqm[1:0];
 			sd_cmd <= #1 CMD_WRITE;
-			sdata_oe <= #1 1'b1;
+			sdata_oe <= #1 16'hffff;
 			sdata_next <= #1 append_data_hi;
 			sdaddr_next[12:3] <= #1 {3'b001, append_addr[25], append_addr[9:4]};
 			sdaddr_next[2:0] <= #1 append_addr[3:1] + 1'd1;
@@ -1100,7 +1106,7 @@ always @ (posedge sysclk) begin
 			ba <= #1 sdram_state[ph12] ? slot1_bank : slot2_bank;
 			dqm <= #1 append_dqm[3:2];
 			sd_cmd <= #1 CMD_WRITE;
-			sdata_oe <= #1 1'b1;
+			sdata_oe <= #1 16'hffff;
 		end
 	end
 
