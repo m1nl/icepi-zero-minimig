@@ -115,7 +115,7 @@ module sdram_queued_ctrl_tb #(
 			3'b100: begin
 				if(!open_banks[bank] || $realtime-activate_at[bank]+0.01 < 18) $fatal(1,"WRITE tRCD/open row");
 				if($realtime+0.01 < read_bus_until) $fatal(1,"READ/WRITE bus collision");
-				if(!dut.sdata_oe) $fatal(1,"WRITE without DQ ownership");
+				if(dut.sdata_oe !== 16'hffff) $fatal(1,"WRITE without DQ ownership");
 				index=location(bank,rows[bank],a[8:0]);
 				for(lane=0;lane<2;lane=lane+1) if(!dqm[lane]) begin
 					if(^dq[lane*8+:8]===1'bx) $fatal(1,"undefined write data");
@@ -133,7 +133,7 @@ module sdram_queued_ctrl_tb #(
 			end
 			3'b101: begin
 				if(!open_banks[bank] || $realtime-activate_at[bank]+0.01 < 18) $fatal(1,"READ tRCD/open row bank=%d phase=%d open=%b act=%f now=%f type=%d/%d",bank,phase,open_banks,activate_at[bank],$realtime,dut.slot1_type,dut.slot2_type);
-				if(dut.sdata_oe) $fatal(1,"READ while driving DQ");
+				if(dut.sdata_oe !== 16'h0000) $fatal(1,"READ while driving DQ");
 				if((phase==4 && dut.slot1_type==2) || (phase==12 && dut.slot2_type==2)) begin
 					if(QUEUED && dut.cpu_writes_busy) $fatal(1,"CPU READ before posted writes drained");
 					compare_memory;
