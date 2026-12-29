@@ -76,6 +76,7 @@ module sdram_ctrl #(
   input wire            rtgpri,
   input wire            rtg_extend_ok,
   output wire           rtgfill,
+  output reg            rtg_busy,
   output wire    [15:0] rtgRd,
   // Audio
   input wire     [22:0] audAddr,
@@ -555,6 +556,16 @@ reg rtg_extendable;
 reg rtg_extend;
 wire [1:0] rtg_bank = rtgAddr[24:23];
 wire rtg_hungry = rtgce && rtgpri;
+
+// Hold FIFO ownership from the request through the final returning word.
+// Registering the result keeps busy high for one more sysclk after the
+// last RTG slot retires, including bursts extended into the other slot.
+always @(posedge sysclk) begin
+	if (!reset)
+		rtg_busy <= 1'b0;
+	else
+		rtg_busy <= rtgce || rtg_extend || slot1_type == RTG || slot2_type == RTG;
+end
 
 // An enqueue into an empty FIFO changes the head without the legacy cache's
 // address lead time. Registered eligibility may still describe an old entry;

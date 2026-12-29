@@ -58,6 +58,13 @@ combinations and all three pixel formats. The viewport test covers minimum
 320x192 source viewports, black borders, single-line split sections and exact FIFO
 consumption. `svga` and `svga720` check all 600 rows of 800x600, black borders
 and DMA bounds on the two HDMI rasters at 66 MHz. `repeat720` repeats the pixel checks at 1280-wide/74.25 MHz.
+
+The `video` test delays the final burst by more than 32 system clocks at
+both FIFO handoffs. The `integrated` test checks that the SDRAM controller
+keeps `rtg_busy` asserted across extended bursts and that each returning
+word reaches the FIFO that owned the request. It also checks that disabling
+RTG drains outstanding reads before restart.
+
 The CPU/driver tests additionally
 require GHDL and installed vasm. The CPU MMIO runner also includes sixteen
 Doom-style Akiko/cache regressions covering peripheral ACKs during cache-fill

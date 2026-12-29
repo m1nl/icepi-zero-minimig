@@ -39,13 +39,13 @@ module rtg_video_tb;
     end
     reg [10:0] reg_addr=0; reg reg_wr=0,reg_req=0; reg [15:0] reg_d=0;
     wire [25:0] addr; wire req,pri;
-    reg [15:0] data=0; reg ack=0,fill=0;
+    reg [15:0] data=0; reg ack=0,fill=0,busy=0;
     wire [7:0] r,g,b; wire pixel,de;
     rtg_video #(.PREPARE_DELAY(32)) dut (
         .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.cpu_resetn(cpu_reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.video_reset(video_reset),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),.pixel_request(scan_pixel),.frame_request(scan_frame),.line_prepare(scan_line),
         .reg_addr(reg_addr),.reg_wr(reg_wr),.reg_req(reg_req),.reg_d(reg_d),.reg_ack(),.reg_q(),
-        .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_d(data),.fetch_ack(ack),.fetch_fill(fill),
+        .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_d(data),.fetch_ack(ack),.fetch_busy(busy),.fetch_fill(fill),
         .red(r),.green(g),.blue(b)
     );
     reg output_valid;
@@ -71,15 +71,35 @@ module rtg_video_tb;
     endfunction
     // Delayed eight-word responder. ACK advances address before data returns.
     integer phase=0, wordno=0, stalls=0;
+    // Include the ACK-to-data gap and the last fill, when phase returns to zero.
+    always @(posedge sys) busy <= req || phase != 0 || fill;
     reg [25:0] burst_addr;
+    reg burst_owner;
+    integer return_phase=3;
+    reg delayed_top=0, delayed_bottom=0;
     reg starve=0;
     always @(negedge sys) begin
         ack=0; fill=0;
         if(phase==0) begin
-            if(req && !starve && stalls%3!=0) begin burst_addr=addr;ack=1;phase=1;end
+            if(req && !starve && stalls%3!=0) begin
+                burst_addr=addr;ack=1;phase=1;
+                burst_owner=dut.owner;
+                // Force a gap longer than the old 32-cycle timeout across both handoffs.
+                return_phase=3;
+                if(dut.state==dut.PREFILL_BOTTOM && dut.prefill_left==1) begin
+                    return_phase=43;
+                    delayed_bottom=1;
+                end
+                if(dut.state==dut.RUN_TOP && dut.has_bottom &&
+                   dut.row_left_top==1 && dut.rows_remaining_top==1) begin
+                    return_phase=43;
+                    delayed_top=1;
+                end
+            end
             stalls=stalls+1;
-        end else if(phase<3) phase=phase+1;
+        end else if(phase<return_phase) phase=phase+1;
         else begin
+            if(dut.owner!==burst_owner) $fatal(1,"FIFO owner changed before final fill");
             fill=1;data=memory(burst_addr+wordno*2);
             if(wordno==7) begin phase=0;wordno=0;end
             else wordno=wordno+1;
@@ -155,7 +175,7 @@ module rtg_video_tb;
         wait(fill);@(negedge sys);cpu_reset_n=0;
         repeat(6) @(negedge sys);
         if(dut.state!==dut.OFF || dut.fifo_reset!==1 || dut.frame_ready!==0 ||
-           dut.rtg_enable!==0 || req!==0 || pri!==0 || dut.keep_fill!==0 ||
+           dut.rtg_enable!==0 || req!==0 || pri!==0 || dut.used_top!==0 || dut.used_bottom!==0 ||
            dut.pop_top!==0 || dut.pop_bottom!==0 || {r,g,b}!==24'd0)
             $fatal(1,"CPU reset failed to stop an active transfer/scanout");
         @(negedge vid);ena=0;video_reset=1;
@@ -164,7 +184,8 @@ module rtg_video_tb;
         write_reg(11'h110,1);
         @(negedge vid);ena=1;video_reset=0;
         check_frame(2,6);check_frame(0,H);
-        $display("PASS: RTG formats, pixel alignment, split rows, frame restart, starvation, disable and CPU reset during transfer");$finish;
+        if(!delayed_top || !delayed_bottom) $fatal(1,"missing delayed FIFO handoff");
+        $display("PASS: RTG formats, pixel alignment, split rows, delayed FIFO handoffs, frame restart, starvation, disable and CPU reset during transfer");$finish;
     end
     initial begin #200000000;$fatal(1,"timeout");end
 endmodule

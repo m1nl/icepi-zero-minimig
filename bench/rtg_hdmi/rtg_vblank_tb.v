@@ -21,7 +21,7 @@ module rtg_vblank_tb;
         .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.cpu_resetn(cpu_reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.video_reset(video_reset),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),.pixel_request(1'b0),.frame_request(1'b0),.line_prepare(1'b0),
         .reg_addr(addr),.reg_wr(wr),.reg_req(req),.reg_d(d),.reg_ack(ack),.reg_q(q),.irq(irq),
-        .fetch_addr(),.fetch_req(),.fetch_pri(),.fetch_d(16'd0),.fetch_ack(1'b0),.fetch_fill(1'b0),
+        .fetch_addr(),.fetch_req(),.fetch_pri(),.fetch_d(16'd0),.fetch_ack(1'b0),.fetch_busy(1'b0),.fetch_fill(1'b0),
         .red(),.green(),.blue()
     );
     reg [1:0] irq_28=0;reg [1:0] div=0;
@@ -145,7 +145,7 @@ module rtg_vblank_tb;
         if(dut.rtg_enable!==0 || irq!==0 || dut.irq_enabled!==0 ||
            dut.irq_pending!==0 || ack!==0 || dut.reg_served!==0 ||
            dut.state!==dut.OFF || dut.fifo_reset!==1 || dut.frame_ready!==0 ||
-           dut.fetch_req!==0 || dut.keep_fill!==0)
+           dut.fetch_req!==0 || dut.used_top!==0 || dut.used_bottom!==0)
             $fatal(1,"CPU reset failed to disable RTG, IRQ, handshake or DMA");
         req=0;wr=0;ena=0;
         repeat(6) @(negedge sys);

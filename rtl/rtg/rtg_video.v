@@ -5,6 +5,7 @@
 `timescale 1 ns / 1 ps
 module rtg_video #(
   // clk_sys cycles available to the vblank handler
+  // logic assumes it's a power of 2
   parameter PREPARE_DELAY = 4096
 ) (
   input wire clk_sys,
@@ -42,6 +43,7 @@ module rtg_video #(
   input  wire [15:0] fetch_d,
   input  wire        fetch_ack,
   input  wire        fetch_fill,
+  input  wire        fetch_busy,
 
   output reg [7:0] red,
   output reg [7:0] green,
@@ -96,8 +98,8 @@ end
 reg in_vblank;
 
 always @(posedge clk_sys) begin
-  if (vreset_sys)       in_vblank <= 0;
-  else if (vblank)      in_vblank <= 1;
+  if (vreset_sys) in_vblank <= 0;
+  else if (vblank) in_vblank <= 1;
   else if (frame_start) in_vblank <= 0;
 end
 
@@ -228,7 +230,6 @@ reg [15:0] clut_high;
 reg [23:0] clut[0:255] /* synthesis syn_ramstyle="block_ram" */;
 
 // RTG register write
-
 always @(posedge clk_sys) begin
   if (reg_write && reg_addr[10] && reg_addr[1])
     clut[reg_addr[9:2]] <= {clut_high[7:0], reg_d};
@@ -310,21 +311,19 @@ reg has_bottom;
 reg [5:0] prefill_left;
 // Updated alongside the counter to keep its zero comparison out of arbitration.
 reg prefill_has_work;
-reg [8:0] prefill_words;
 
 wire split_valid = !split_line[10];
 // Only $7ff (disabled) or a split strictly inside the viewport is programmed.
 wire [9:0] top_rows = (split_valid ? split_line[9:0] : viewport_bottom) - viewport_top;
 wire [9:0] bottom_rows = viewport_bottom - split_line[9:0];
 
-reg frame_ready;
+reg frame_ready = 0;
 reg fifo_reset = 1;
 reg owner;
 
 // State machine
-
 localparam OFF            = 0;
-localparam DRAIN          = 1;
+localparam PREPARE_FRAME  = 1;
 localparam RESET_FIFO     = 2;
 localparam RELEASE_FIFO   = 3;
 localparam PREFILL_BOTTOM = 4;
@@ -334,7 +333,6 @@ localparam DRAIN_TOP      = 7;
 localparam RUN_BOTTOM     = 8;
 
 reg [3:0] state;
-reg [5:0] quiet; // Saturates at 32, so bit 5 alone marks the end of the quiet period.
 
 localparam PREPARE_COUNT_BITS = PREPARE_DELAY > 0 ? $clog2(PREPARE_DELAY + 1) : 1;
 
@@ -411,132 +409,119 @@ wire [ROW_COUNT_BITS-1:0] next_rows_remaining =
 
 assign fetch_addr = {fetch_raw[25:24], fetch_raw[23] ^ (fetch_raw[22] | fetch_raw[21]), fetch_raw[22:0]};
 
-wire keep_fill = !fifo_reset && state != OFF && state != DRAIN && ena_sys && !vreset_sys;
-
-// Frame prefill thresholds are multiples of eight FIFO words.
-reg [6:0] prefill_used_top, prefill_used_bottom;
-
-always @(posedge clk_sys or negedge resetn_sys) begin
-  if (!resetn_sys) begin
-    prefill_used_top <= 0;
-    prefill_used_bottom <= 0;
-  end else if (!keep_fill || !cpu_resetn || vblank) begin
-    prefill_used_top <= 0;
-    prefill_used_bottom <= 0;
-  end else begin
-    prefill_used_top <= used_top[9:3];
-    prefill_used_bottom <= used_bottom[9:3];
+always @(posedge clk_sys) begin
+  if (!resetn_sys || state == OFF || vblank)
+    prepare_count <= 0;
+  else begin
+    if (!prepare_count[PREPARE_COUNT_BITS-1])
+      prepare_count <= prepare_count + 1'b1;
   end
 end
 
-always @(posedge clk_sys or negedge resetn_sys) begin
-  if (!resetn_sys) begin
+// In the drain states fetch_req is low. Wait for the SDRAM controller
+// to retire both slots before changing FIFO ownership or resetting them.
+wire fetch_idle = !fetch_busy;
+
+always @(posedge clk_sys) begin
+  if (!resetn_sys || !cpu_resetn || !ena_sys || vreset_sys) begin
     state <= OFF;
     fifo_reset <= 1;
     frame_ready <= 0;
 
   end else begin
-    if (!cpu_resetn || !ena_sys || vreset_sys) begin
-      state <= OFF;
-      fifo_reset <= 1;
-      frame_ready <= 0;
-      quiet <= 0;
-      prepare_count <= 0;
+    if (fetch_ack) begin
+      // ACK accepts one eight-word burst; data returns later.
+      // Saturation prevents late ACKs from wrapping a finished
+      // section into a new request. Ownership changes after drain.
+      if (owner) begin  // bottom
+        addr_bottom <= next_addr;
 
-    end else if (vblank) begin
-      state <= DRAIN;
-      frame_ready <= 0;
-      quiet <= 0;
-      prepare_count <= 0;
-
-    end else begin
-      if (state == DRAIN && prepare_count < PREPARE_DELAY)
-        prepare_count <= prepare_count + 1'b1;
-
-      if (fetch_ack && !fifo_reset) begin
-        // ACK accepts one eight-word burst; data returns later.
-        // Saturation prevents late ACKs from wrapping a finished
-        // section into a new request. Ownership changes after drain.
-        if (owner) begin  // bottom
-          addr_bottom <= next_addr;
-
-          if (row_left_bottom == 1) begin
-            if (rows_remaining_bottom != 0) begin
-              rows_remaining_bottom <= next_rows_remaining;
-              bottom_has_work <= rows_remaining_bottom != 1;
-            end
-            row_left_bottom <= row_bursts;
-            if (repeat_row) begin
-              repeat_bottom <= repeat_bottom + 1'b1;
-            end else begin
-              repeat_bottom <= 0;
-              row_base_bottom <= next_row_base;
-            end
+        if (row_left_bottom == 1) begin
+          if (rows_remaining_bottom != 0) begin
+            rows_remaining_bottom <= next_rows_remaining;
+            bottom_has_work <= rows_remaining_bottom != 1;
+          end
+          row_left_bottom <= row_bursts;
+          if (repeat_row) begin
+            repeat_bottom <= repeat_bottom + 1'b1;
           end else begin
-            row_left_bottom <= row_left_bottom - 1'b1;
+            repeat_bottom <= 0;
+            row_base_bottom <= next_row_base;
           end
-          if (prefill_left != 0) begin
-            prefill_left <= prefill_left - 1'b1;
-            prefill_has_work <= prefill_left != 1;
+        end else begin
+          row_left_bottom <= row_left_bottom - 1'b1;
+        end
+        if (prefill_left != 0) begin
+          prefill_left <= prefill_left - 1'b1;
+          prefill_has_work <= prefill_left != 1;
+        end
+
+      end else begin  // top
+        addr_top <= next_addr;
+
+        if (row_left_top == 1) begin
+          if (rows_remaining_top != 0) begin
+            rows_remaining_top <= next_rows_remaining;
+            top_has_work <= rows_remaining_top != 1;
           end
-
-        end else begin  // top
-          addr_top <= next_addr;
-
-          if (row_left_top == 1) begin
-            if (rows_remaining_top != 0) begin
-              rows_remaining_top <= next_rows_remaining;
-              top_has_work <= rows_remaining_top != 1;
-            end
-            row_left_top <= row_bursts;
-            if (repeat_row) begin
-              repeat_top <= repeat_top + 1'b1;
-            end else begin
-              repeat_top <= 0;
-              row_base_top <= next_row_base;
-            end
+          row_left_top <= row_bursts;
+          if (repeat_row) begin
+            repeat_top <= repeat_top + 1'b1;
           end else begin
-            row_left_top <= row_left_top - 1'b1;
+            repeat_top <= 0;
+            row_base_top <= next_row_base;
           end
+        end else begin
+          row_left_top <= row_left_top - 1'b1;
         end
       end
+    end
 
-      if (fetch_ack || fetch_fill) quiet <= 0;
-      else if (!quiet[5]) quiet <= quiet + 1'b1;
+    // Keep DMA initialization beside the ACK updates.
+    // Initialization takes priority over an ACK.
+    if (!vblank && state == RESET_FIFO) begin
+      addr_top <= rtg_base;
+      addr_bottom <= rtg_base2;
 
-      if (!frame_ready &&
-          (state == RUN_TOP || state == DRAIN_TOP || state == RUN_BOTTOM) &&
-          prefill_used_top >= prefill_words[8:3] &&
-          (!has_bottom || prefill_used_bottom >= prefill_words[8:3]))
-        frame_ready <= 1;
+      rows_remaining_top <= top_rows;
+      rows_remaining_bottom <= split_valid ? bottom_rows : 0;
+      top_has_work <= top_rows != 0;
+      bottom_has_work <= split_valid && (bottom_rows != 0);
+
+      row_base_top <= rtg_base;
+      row_base_bottom <= rtg_base2;
+      row_left_top <= source_bursts;
+      row_left_bottom <= source_bursts;
+
+      repeat_top <= 0;
+      repeat_bottom <= 0;
+
+      // The driver selects maximal repetition for source sizes >=320x192.
+      // Even one indexed row meets these targets, including a one-line
+      // split section. No short-section accumulator/clamp is required.
+      prefill_left <= prefill_limit;
+      prefill_has_work <= prefill_limit != 0;
+    end
+
+    if (vblank) begin
+      state <= PREPARE_FRAME;
+      frame_ready <= 0;
+
+    end else begin
+      // RELEASE_FIFO lets the registered priority flags sample the new
+      // prefill threshold before the first readiness check.
+      if ((state == RUN_TOP || state == DRAIN_TOP || state == RUN_BOTTOM) &&
+          !top_hungry &&
+          (!has_bottom || !bottom_hungry))
+          frame_ready <= 1;
 
       case (state)
-        OFF: begin
-          state <= DRAIN;
-          quiet <= 0;
-          prepare_count <= 0;
-        end
-        DRAIN: if (prepare_count >= PREPARE_DELAY && quiet[5] && !fetch_ack && !fetch_fill) begin
+        OFF: state <= PREPARE_FRAME;
+        PREPARE_FRAME: if (prepare_count[PREPARE_COUNT_BITS-1] && fetch_idle) begin
           fifo_reset <= 1;
           state <= RESET_FIFO;
         end
         RESET_FIFO: begin
-          addr_top <= rtg_base;
-          addr_bottom <= rtg_base2;
-
-          rows_remaining_top <= top_rows;
-          rows_remaining_bottom <= split_valid ? bottom_rows : 0;
-          top_has_work <= top_rows != 0;
-          bottom_has_work <= split_valid && (bottom_rows != 0);
-
-          row_base_top <= rtg_base;
-          row_base_bottom <= rtg_base2;
-          row_left_top <= source_bursts;
-          row_left_bottom <= source_bursts;
-
-          repeat_top <= 0;
-          repeat_bottom <= 0;
-
           config_sys_indexed <= rtg_clut;
           config_sys_rgb565 <= rtg_16bit;
           config_sys_split <= split_valid ? split_line[9:0] : viewport_bottom;
@@ -551,32 +536,14 @@ always @(posedge clk_sys or negedge resetn_sys) begin
           has_bottom <= split_valid;
           row_bursts <= source_bursts;
           frame_stride <= stride;
-          prefill_words <= {prefill_limit, 3'd0};
+          priority_limit <= {prefill_limit, 3'd0};
 
           case (prescale[1:0])
-            2'd1: begin
-              fetch_limit <= 240;
-              priority_limit <= 128;
-            end
-            2'd2: begin
-              fetch_limit <= 160;
-              priority_limit <= 88;
-            end
-            2'd3: begin
-              fetch_limit <= 120;
-              priority_limit <= 64;
-            end
-            default: begin
-              fetch_limit <= 480;
-              priority_limit <= 256;
-            end
+            2'd1: fetch_limit <= 240;
+            2'd2: fetch_limit <= 160;
+            2'd3: fetch_limit <= 120;
+            default: fetch_limit <= 480;
           endcase
-
-          // The driver selects maximal repetition for source sizes >=320x192.
-          // Even one indexed row meets these targets, including a one-line
-          // split section. No short-section accumulator/clamp is required.
-          prefill_left <= prefill_limit;
-          prefill_has_work <= prefill_limit != 0;
 
           fifo_reset <= 0;
           state <= RELEASE_FIFO;
@@ -585,19 +552,13 @@ always @(posedge clk_sys or negedge resetn_sys) begin
           owner <= has_bottom;
           state <= has_bottom ? PREFILL_BOTTOM : RUN_TOP;
         end
-        PREFILL_BOTTOM: if (prefill_left == 0) begin
-          state <= DRAIN_BOTTOM;
-          quiet <= 0;
-        end
-        DRAIN_BOTTOM: if (quiet[5] && !fetch_ack && !fetch_fill) begin
+        PREFILL_BOTTOM: if (!prefill_has_work) state <= DRAIN_BOTTOM;
+        DRAIN_BOTTOM: if (fetch_idle) begin
           owner <= 0;
           state <= RUN_TOP;
         end
-        RUN_TOP: if (rows_remaining_top == 0) begin
-          state <= DRAIN_TOP;
-          quiet <= 0;
-        end
-        DRAIN_TOP: if (quiet[5] && !fetch_ack && !fetch_fill && has_bottom) begin
+        RUN_TOP: if (!top_has_work) state <= DRAIN_TOP;
+        DRAIN_TOP: if (fetch_idle) begin
           owner <= 1;
           state <= RUN_BOTTOM;
         end
@@ -609,7 +570,6 @@ always @(posedge clk_sys or negedge resetn_sys) begin
 end
 
 // Here we have the RTG read path clocked with clk_rtg
-
 wire video_reset_request = video_reset || !resetn_rtg;
 
 (* ASYNC_REG = "TRUE" *)
@@ -618,10 +578,8 @@ reg [1:0] video_reset_sync = 2'b11;
 // Assert immediately, including while clk_rtg is stopped.
 // Release locally so FIFO read control starts from a clk_rtg register.
 always @(posedge clk_rtg or posedge video_reset_request) begin
-  if (video_reset_request)
-    video_reset_sync <= 2'b11;
-  else
-    video_reset_sync <= {video_reset_sync[0], 1'b0};
+  if (video_reset_request) video_reset_sync <= 2'b11;
+  else video_reset_sync <= {video_reset_sync[0], 1'b0};
 end
 
 wire video_reset_rtg = video_reset_sync[1];
@@ -637,7 +595,7 @@ wire video_reset_rtg = video_reset_sync[1];
 
 reg [9:0] scan_row;
 
-reg scan_bottom;
+reg scan_bottom, next_scan_bottom;
 reg byte_phase;
 
 wire [9:0] next_scan_row = scan_row + 1'b1;
@@ -652,57 +610,37 @@ reg [6:0] scan_block;
 
 // Bounds come directly from the held clk_sys frame configuration. The
 // pixel-domain window registers keep comparators off the FIFO enable path.
-wire [6:0] h_start_last_vid = config_sys_h_start_last;
-wire [6:0] h_stop_last_vid = config_sys_h_stop_last;
+reg horizontal_window, next_horizontal_window;
+reg vertical_window, next_vertical_window;
 
-wire h_zero_vid = config_sys_h_zero;
-
-wire [9:0] v_start_vid = config_sys_v_start;
-wire [9:0] v_stop_vid = config_sys_v_stop;
-
-reg horizontal_window, vertical_window;
-
-wire [1:0] repeat_now = config_sys_repeat;
 wire in_source_window = horizontal_window && vertical_window;
 
 // Frame request arrives during blanking, one cycle before the first pixel.
 // Arm scanout and initialize window state before any FIFO read is requested.
-wire start_display = frame_request && ready_vid[1] && !reset_top_r && !reset_bottom_r;
+wire display_req = pixel_request && frame_active && !frame_fault && in_source_window;
 
-wire display_req = rtg_active && !video_reset_rtg && !reset_top_r && !reset_bottom_r &&
-                     pixel_request &&
-                     frame_active && !frame_fault;
+wire source_request = display_req && horizontal_phase == 0;
 
-wire source_request = display_req && in_source_window && horizontal_phase == 0;
+wire need_word = !config_sys_indexed || !byte_phase;
 
-wire selected_bottom = scan_bottom;
+wire word_empty = scan_bottom ? empty_bottom : empty_top;
 
-wire indexed_now = config_sys_indexed;
-
-wire need_word = !indexed_now || !byte_phase;
-
-wire word_empty = selected_bottom ? empty_bottom : empty_top;
-
-wire valid_req = display_req && in_source_window &&
-                 (!source_request || !need_word || !word_empty);
+wire valid_req = display_req && (!source_request || !need_word || !word_empty);
 
 // With source_request && need_word, valid_req reduces to !word_empty.
 // Check each bank directly to avoid the selected-empty mux on FIFO enables.
-wire pop_top = source_request && need_word &&
-               !selected_bottom && !empty_top;
+wire pop_top    = source_request && need_word && !scan_bottom && !empty_top;
+wire pop_bottom = source_request && need_word && scan_bottom && !empty_bottom;
 
-wire pop_bottom = source_request && need_word &&
-                  selected_bottom && !empty_bottom;
-
-// A reset of either interface clears both FIFO pointers. The FIFO
-// synchronizes release independently in its write and read domains.
+// Each FIFO suppresses writes during reset. Late fills in PREPARE_FRAME
+// belong to the old frame and are flushed before the next prefill.
 wire fifo_reset_request = fifo_reset | !resetn_sys | !resetn_rtg;
 
 rtg_async_fifo top_fifo (
     .wr_clk(clk_sys),
     .rd_clk(clk_rtg),
     .reset(fifo_reset_request),
-    .wr_en(keep_fill && !owner && fetch_fill),
+    .wr_en(!owner && fetch_fill),
     .wr_data(fetch_d),
     .rd_en(pop_top),
     .rd_data(data_top),
@@ -717,7 +655,7 @@ rtg_async_fifo bottom_fifo (
     .wr_clk(clk_sys),
     .rd_clk(clk_rtg),
     .reset(fifo_reset_request),
-    .wr_en(keep_fill && owner && fetch_fill),
+    .wr_en(owner && fetch_fill),
     .wr_data(fetch_d),
     .rd_en(pop_bottom),
     .rd_data(data_bottom),
@@ -746,15 +684,40 @@ end
 
 // Validity masks metadata until both pipeline stages have refilled.
 always @(posedge clk_rtg) begin
-  bottom_1 <= selected_bottom;
+  bottom_1 <= scan_bottom;
   low_byte_1 <= byte_phase;
   source_1 <= source_request && valid_req;
   source_2 <= source_1;
 end
 
+// Predecode wide comparators.
+always @(posedge clk_rtg) begin
+  if (!resetn_rtg || frame_request) begin
+    next_scan_bottom <= 0;
+    next_vertical_window <= (config_sys_v_start == 0);
+  end else begin
+    if (next_scan_row == config_sys_split) next_scan_bottom <= 1;
+    if (next_scan_row == config_sys_v_start) next_vertical_window <= 1;
+    if (next_scan_row == config_sys_v_stop) next_vertical_window <= 0;
+  end
+end
+
+always @(posedge clk_rtg) begin
+  if (!resetn_rtg || !pixel_request) begin
+    next_horizontal_window <= config_sys_h_zero;
+  end else begin
+    if (scan_block == config_sys_h_start_last) next_horizontal_window <= 1;
+    if (scan_block == config_sys_h_stop_last) next_horizontal_window <= 0;
+  end
+end
+
 always @(posedge clk_rtg or negedge resetn_rtg) begin
-  if (!resetn_rtg) begin
-    ready_vid <= 0;
+  if (!resetn_rtg) ready_vid <= 0;
+  else ready_vid <= {ready_vid[0], frame_ready};
+end
+
+always @(posedge clk_rtg) begin
+  if (!resetn_rtg || !rtg_active || video_reset_rtg || reset_top_r || reset_bottom_r) begin
     frame_active <= 0;
     frame_fault <= 0;
     scan_row <= 0;
@@ -767,89 +730,61 @@ always @(posedge clk_rtg or negedge resetn_rtg) begin
     vertical_window <= 0;
     valid_1 <= 0;
     valid_2 <= 0;
-
     red <= 0;
     green <= 0;
     blue <= 0;
 
   end else begin
-    ready_vid <= {ready_vid[0], frame_ready};
-
-    if (!rtg_active || video_reset_rtg || reset_top_r || reset_bottom_r) begin
-      frame_active <= 0;
-      frame_fault <= 0;
+    // Row/split decisions settle during horizontal blank, before
+    // any pixel of the next line is requested.
+    if (line_prepare) begin
+      scan_bottom <= next_scan_bottom;
+      vertical_window <= next_vertical_window;
+      scan_row <= next_scan_row;
+    end
+    if (frame_request) begin
       scan_row <= 0;
       scan_bottom <= 0;
+      frame_active <= ready_vid[1];
+      frame_fault <= 0;
+      vertical_window <= config_sys_v_start == 0;
+    end
+    if (!pixel_request) begin
       byte_phase <= 0;
       horizontal_phase <= 0;
       scan_subpixel <= 0;
       scan_block <= 0;
-      horizontal_window <= 0;
-      vertical_window <= 0;
-      valid_1 <= 0;
-      valid_2 <= 0;
-
-      {red, green, blue} <= 24'd0;
+      horizontal_window <= config_sys_h_zero;
 
     end else begin
-      // Row/split decisions settle during horizontal blank, before
-      // any pixel of the next line is requested.
-      if (line_prepare) begin
-        scan_row <= next_scan_row;
-        if (next_scan_row == config_sys_split) scan_bottom <= 1;
-        if (next_scan_row == v_start_vid) vertical_window <= 1;
-        if (next_scan_row == v_stop_vid) vertical_window <= 0;
+      scan_subpixel <= scan_subpixel + 1'b1;
+
+      if (scan_subpixel == 15) begin
+        horizontal_window <= next_horizontal_window;
+        scan_block <= scan_block + 1'b1;
       end
-      if (frame_request) begin
-        scan_row <= 0;
-        scan_bottom <= 0;
+
+      if (display_req) begin
+        if (horizontal_phase == config_sys_repeat)
+          horizontal_phase <= 0;
+        else
+          horizontal_phase <= horizontal_phase + 1'b1;
       end
-      if (!pixel_request) begin
-        byte_phase <= 0;
-        horizontal_phase <= 0;
-        scan_subpixel <= 0;
-        scan_block <= 0;
-        horizontal_window <= h_zero_vid;
 
-      end else begin
-        scan_subpixel <= scan_subpixel + 1'b1;
-        if (scan_subpixel == 15) begin
-          scan_block <= scan_block + 1'b1;
-          if (scan_block == h_start_last_vid) horizontal_window <= 1;
-          if (scan_block == h_stop_last_vid) horizontal_window <= 0;
-        end
-
-        if (display_req && in_source_window) begin
-          if (horizontal_phase == repeat_now)
-            horizontal_phase <= 0;
-          else
-            horizontal_phase <= horizontal_phase + 1'b1;
-        end
-
-        // Track source-pixel parity independently of FIFO availability.
-        // Blanking resets parity; underflow blanks the rest of the frame.
-        if (in_source_window && horizontal_phase == 0)
-          byte_phase <= ~byte_phase;
-      end
-      if (start_display) begin
-        frame_active <= 1;
-        frame_fault <= 0;
-        horizontal_window <= config_sys_h_zero;
-        vertical_window <= config_sys_v_start == 0;
-      end
-      if (source_request && need_word && word_empty)
-        frame_fault <= 1;
-
-      // Frame request starts scanout without resetting prepared FIFOs.
-      valid_1 <= valid_req;
-      valid_2 <= valid_1;
-
-      // Hold the decoded RGB through repetitions, with unchanged latency.
-      if (!valid_2)
-        {red, green, blue} <= 24'd0;
-      else if (source_2)
-        {red, green, blue} <= config_sys_indexed ? palette_rgb : direct_rgb;
+      // Track source-pixel parity independently of FIFO availability.
+      // Blanking resets parity; underflow blanks the rest of the frame.
+      if (in_source_window && horizontal_phase == 0)
+        byte_phase <= ~byte_phase;
     end
+    if (source_request && need_word && word_empty) frame_fault <= 1;
+    // Frame request starts scanout without resetting prepared FIFOs.
+    valid_1 <= valid_req;
+    valid_2 <= valid_1;
+    // Hold the decoded RGB through repetitions, with unchanged latency.
+    if (!valid_2)
+      {red, green, blue} <= 24'd0;
+    else if (source_2)
+      {red, green, blue} <= config_sys_indexed ? palette_rgb : direct_rgb;
   end
 end
 

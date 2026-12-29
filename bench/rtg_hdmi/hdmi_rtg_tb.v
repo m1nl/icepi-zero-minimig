@@ -27,13 +27,13 @@ module hdmi_rtg_tb;
     always @(negedge vid) begin pal=~pal;lf=~lf;interlace=~interlace;screen=screen+1;end
     reg [10:0] reg_addr=0; reg reg_wr=0,reg_req=0; reg [15:0] reg_d=0;
     wire [25:0] addr; wire req,pri,extend_ok;
-    wire [15:0] data; wire ack,fill;
+    wire [15:0] data; wire ack,fill,busy;
     wire pixel,de;
     rtg_video dut (
         .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.cpu_resetn(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.video_reset(video_reset),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),.pixel_request(scan_pixel),.frame_request(scan_frame),.line_prepare(scan_line),
         .reg_addr(reg_addr),.reg_wr(reg_wr),.reg_req(reg_req),.reg_d(reg_d),.reg_ack(),.reg_q(),
-        .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_extend(extend_ok),.fetch_d(data),.fetch_ack(ack),.fetch_fill(fill),
+        .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_extend(extend_ok),.fetch_d(data),.fetch_ack(ack),.fetch_busy(busy),.fetch_fill(fill),
         .red(r),.green(g),.blue(b)
     );
     reg output_valid;
@@ -71,25 +71,35 @@ module hdmi_rtg_tb;
         .hostinterrupt(1'b0),.hostbytesel(4'd0),.hostRD(),.hostena(),
         .chipAddr(23'd0),.chipL(1'b1),.chipU(1'b1),.chipL2(1'b1),.chipU2(1'b1),
         .chipRW(1'b1),.chip_dma(1'b1),.chipWR(16'd0),.chipWR2(16'd0),.chipRD(),.chip48(),
-        .rtgAddr(addr),.rtgce(req),.rtgpri(pri),.rtg_extend_ok(extend_ok),.rtgack(ack),.rtgfill(fill),.rtgRd(),
+        .rtgAddr(addr),.rtgce(req),.rtgpri(pri),.rtg_extend_ok(extend_ok),.rtgack(ack),.rtg_busy(busy),.rtgfill(fill),.rtgRd(),
         .audAddr(23'd0),.audce(1'b0),.audack(),.audfill(),.audRd(),
         .cpu_long_cand(1'b0),.cpuWR_lo(16'b0),.cpuRD_hi(),
         .cpuAddr(25'd0),.cpustate(5'b00101),.cpuL(1'b1),.cpuU(1'b1),.cpuWR(16'd0),
         .cpuRD(),.enaWRreg(),.ena7RDreg(),.ena7WRreg(),.cpuena()
     );
     reg [25:0] pending [0:15];
+    reg pending_owner [0:15];
+    reg saw_extension=0;
     integer push=0,pop=0,wordno=0;
     assign data=memory(pending[pop%16]+wordno*2);
     always @(posedge sys) begin
+        if(mem_ready && (ack || fill || push!=pop || memory_controller.rtg_extend) && busy!==1'b1)
+            $fatal(1,"RTG idle with an outstanding SDRAM burst");
+        if(mem_ready && memory_controller.rtg_extend) saw_extension<=1;
         if(ack) begin
             if(push-pop>=15) $fatal(1,"burst queue overflow");
+            pending_owner[push%16]<=dut.owner;
             pending[push%16]<=addr;push=push+1;
         end
         if(fill) begin
             if(pop>=push) $fatal(1,"fill without accepted burst");
+            if({dut.bottom_fifo.wr_en,dut.top_fifo.wr_en} !== (pending_owner[pop%16] ? 2'b10 : 2'b01))
+                $fatal(1,"RTG fill routed to the wrong FIFO");
             if(wordno==7) begin wordno=0;pop=pop+1;end else wordno=wordno+1;
         end
-        if(dut.keep_fill && fill && (dut.owner ? dut.bottom_fifo.full : dut.top_fifo.full)) $fatal(1,"FIFO overflow");
+        if((dut.top_fifo.wr_en && !dut.top_fifo.wr_reset_busy && dut.top_fifo.full) ||
+           (dut.bottom_fifo.wr_en && !dut.bottom_fifo.wr_reset_busy && dut.bottom_fifo.full))
+            $fatal(1,"FIFO overflow");
     end
     task write_reg;
         input [10:0] a; input [15:0] d;
@@ -166,11 +176,12 @@ module hdmi_rtg_tb;
         // Stop with in-flight SDRAM data; then prepare another full frame.
         wait(fill);@(negedge vid);ena=0;video_reset=1;
         repeat(50) @(negedge sys);
-        if(req || pri || dut.pop_top || dut.pop_bottom) $fatal(1,"disabled RTG still active");
+        if(req || pri || busy || push!=pop || dut.pop_top || dut.pop_bottom) $fatal(1,"disabled RTG still active");
         @(negedge vid);ena=1;
         repeat(3) @(negedge vid);
         video_reset=0;check_frame(0,H);
-        $display("PASS: full HDMI frames with real SDRAM arbitration, all formats, split rows and restart");$finish;
+        if(!saw_extension) $fatal(1,"no extended RTG burst exercised");
+        $display("PASS: full HDMI frames with real SDRAM arbitration, extended bursts, all formats, split rows and restart");$finish;
     end
     initial begin #500000000;$fatal(1,"timeout");end
 endmodule

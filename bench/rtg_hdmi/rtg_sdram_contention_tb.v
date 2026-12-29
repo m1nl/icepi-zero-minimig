@@ -38,13 +38,13 @@ module rtg_sdram_contention_tb #(parameter CPU_WRITE_QUEUE=0);
     reg [15:0] reg_d=0;
     reg reg_req=0,reg_wr=0;
     wire [25:0] addr;
-    wire req,pri,extend_ok,ack,fill;
+    wire req,pri,extend_ok,ack,fill,busy;
     wire [15:0] data;
     rtg_video rtg (
         .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.cpu_resetn(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.video_reset(video_reset),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),.pixel_request(scan_pixel),.frame_request(scan_frame),.line_prepare(scan_line),
         .reg_addr(reg_addr),.reg_d(reg_d),.reg_req(reg_req),.reg_wr(reg_wr),.reg_ack(),.reg_q(),.irq(),
-        .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_extend(extend_ok),.fetch_ack(ack),.fetch_fill(fill),.fetch_d(data),
+        .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_extend(extend_ok),.fetch_ack(ack),.fetch_busy(busy),.fetch_fill(fill),.fetch_d(data),
         .red(),.green(),.blue()
     );
     reg [4:0] div=0;
@@ -64,7 +64,7 @@ module rtg_sdram_contention_tb #(parameter CPU_WRITE_QUEUE=0);
         .hostinterrupt(1'b1),.hostbytesel(4'hf),.hostRD(),.hostena(host_ack),
         .chipAddr(23'd0),.chipL(1'b0),.chipU(1'b0),.chipL2(1'b0),.chipU2(1'b0),
         .chipRW(1'b1),.chip_dma(div[4]),.chipWR(16'd0),.chipWR2(16'd0),.chipRD(),.chip48(),
-        .rtgAddr(addr),.rtgce(req),.rtgpri(pri),.rtg_extend_ok(extend_ok),.rtgack(ack),.rtgfill(fill),.rtgRd(data),
+        .rtgAddr(addr),.rtgce(req),.rtgpri(pri),.rtg_extend_ok(extend_ok),.rtgack(ack),.rtg_busy(busy),.rtgfill(fill),.rtgRd(data),
         .audAddr(23'd0),.audce(1'b0),.audack(),.audfill(),.audRd(),
         .cpu_long_cand(1'b0),.cpuWR_lo(16'b0),.cpuRD_hi(),
         .cpuAddr(cpu_addr),.cpustate(cpu_state),.cpuL(1'b0),.cpuU(1'b0),.cpuWR(16'h1234),
@@ -99,7 +99,8 @@ module rtg_sdram_contention_tb #(parameter CPU_WRITE_QUEUE=0);
         end else refresh_wait=0;
         if(mem.slot1_type==0 && mem.sdram_state[1]) refresh_count=refresh_count+1;
         if(ack) burst_count=burst_count+1;
-        if(rtg.keep_fill && fill && (rtg.owner?rtg.bottom_fifo.full:rtg.top_fifo.full))
+        if((rtg.top_fifo.wr_en && !rtg.top_fifo.wr_reset_busy && rtg.top_fifo.full) ||
+           (rtg.bottom_fifo.wr_en && !rtg.bottom_fifo.wr_reset_busy && rtg.bottom_fifo.full))
             $fatal(1,"RTG FIFO overflow under contention");
     end
     task write_reg;

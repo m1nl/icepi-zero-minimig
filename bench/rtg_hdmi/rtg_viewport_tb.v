@@ -45,13 +45,13 @@ module rtg_viewport_tb;
     end
     reg [10:0] reg_addr=0; reg reg_wr=0,reg_req=0; reg [15:0] reg_d=0;
     wire [25:0] addr; wire req,pri;
-    reg [15:0] data=0; reg ack=0,fill=0;
+    reg [15:0] data=0; reg ack=0,fill=0,busy=0;
     wire [7:0] r,g,b; wire pixel,de;
     rtg_video #(.PREPARE_DELAY(32)) dut (
         .clk_sys(sys),.clk_rtg(vid),.resetn_sys(reset_n),.cpu_resetn(reset_n),.resetn_rtg(reset_n),.rtg_active(ena),.rtg_enable(),.video_reset(video_reset),
         .frame_start_toggle(sof_toggle),.vblank_start_toggle(vb_toggle),.pixel_request(scan_pixel),.frame_request(scan_frame),.line_prepare(scan_line),
         .reg_addr(reg_addr),.reg_wr(reg_wr),.reg_req(reg_req),.reg_d(reg_d),.reg_ack(),.reg_q(),
-        .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_d(data),.fetch_ack(ack),.fetch_fill(fill),
+        .fetch_addr(addr),.fetch_req(req),.fetch_pri(pri),.fetch_d(data),.fetch_ack(ack),.fetch_busy(busy),.fetch_fill(fill),
         .red(r),.green(g),.blue(b)
     );
     reg output_valid;
@@ -76,6 +76,8 @@ module rtg_viewport_tb;
     endfunction
     // Delayed eight-word responder. ACK advances address before data returns.
     integer phase=0, wordno=0, stalls=0, low_wait=0;
+    // Include the ACK-to-data gap and the last fill, when phase returns to zero.
+    always @(posedge sys) busy <= req || phase != 0 || fill;
     reg [25:0] burst_addr;
     reg starve=0;
     always @(negedge sys) begin

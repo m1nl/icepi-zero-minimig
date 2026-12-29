@@ -325,6 +325,7 @@ wire rtg_fill;
 wire rtg_rampri;
 wire rtg_ram_extend;
 wire rtg_ramack;
+wire rtg_rambusy;
 
 // OSD drawing for RTG
 wire [10:0] osd_write_addr;
@@ -419,6 +420,7 @@ generate
 			// RTG SDRAM fetch
 			.fetch_addr(rtg_fetch_addr), .fetch_req(rtg_ramreq), .fetch_pri(rtg_rampri),
 			.fetch_extend(rtg_ram_extend),
+			.fetch_busy(rtg_rambusy),
 			.fetch_d(rtg_fromram), .fetch_ack(rtg_ramack), .fetch_fill(rtg_fill),
 
 			// RTG output
@@ -753,6 +755,7 @@ sdram_ctrl #(
 	.rtgce        (rtg_ramreq       ),
 	.rtgfill      (rtg_fill         ),
 	.rtgack       (rtg_ramack       ),
+	.rtg_busy     (rtg_rambusy      ),
 	.rtgpri       (rtg_rampri       ),
 	.rtg_extend_ok(rtg_ram_extend   ),
 	.rtgRd        (rtg_fromram      ),
