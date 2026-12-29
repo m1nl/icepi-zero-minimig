@@ -140,6 +140,7 @@ module minimig_virtual_top #(
 	output wire [ 24-1:0] AUDIO_MIX_R,   // sigma-delta DAC output right
 	output wire [ 16-1:0] AUDIO_PAULA_L, // sigma-delta DAC output left
 	output wire [ 16-1:0] AUDIO_PAULA_R, // sigma-delta DAC output right
+	input wire            AUDIO_WINDOW_END,
 	output wire           AUDIO_TICK,
 	output wire [15:0]    AUDIO_HDMI_L,
 	output wire [15:0]    AUDIO_HDMI_R,
@@ -850,6 +851,20 @@ localparam usetoccata = 1'b0;
 wire [15:0] ldata_toc;
 wire [15:0] rdata_toc;
 
+// Only Paula goes through the HDMI averaging and switchable LED filter.
+wire paula_filter_enable;
+wire [15:0] paula_hdmi_l, paula_hdmi_r;
+paula_audio_filter #(.LED_FILTER(usepaulaaudiofilter)) hdmi_paula (
+	.clk(CLK_28),
+	.reset(!reset_out || !tg68_rst || !tg68_nrst_out),
+	.window_end(AUDIO_WINDOW_END),
+	.enable(paula_filter_enable),
+	.left_in(AUDIO_PAULA_L),
+	.right_in(AUDIO_PAULA_R),
+	.left_out(paula_hdmi_l),
+	.right_out(paula_hdmi_r)
+);
+
 // Sum the source-level PCM at unity gain and clamp it to the HDMI sample width.
 function [15:0] mix_pcm;
 	input signed [15:0] paula_sample;
@@ -877,16 +892,16 @@ generate
 				left_pcm <= 16'd0;
 				right_pcm <= 16'd0;
 			end else begin
-				left_pcm <= mix_pcm(AUDIO_PAULA_L, ldata_toc);
-				right_pcm <= mix_pcm(AUDIO_PAULA_R, rdata_toc);
+				left_pcm <= mix_pcm(paula_hdmi_l, ldata_toc);
+				right_pcm <= mix_pcm(paula_hdmi_r, rdata_toc);
 			end
 		end
 
 		assign AUDIO_HDMI_L = left_pcm;
 		assign AUDIO_HDMI_R = right_pcm;
 	end else begin : gen_hdmi_paula
-		assign AUDIO_HDMI_L = AUDIO_PAULA_L;
-		assign AUDIO_HDMI_R = AUDIO_PAULA_R;
+		assign AUDIO_HDMI_L = paula_hdmi_l;
+		assign AUDIO_HDMI_R = paula_hdmi_r;
 	end
 endgenerate
 
@@ -896,7 +911,6 @@ minimig #(
 	.useaga(haveaga),
 	.usertg(1'b0),
 	.wide_hblank(0),
-	.usepaulaaudiofilter(usepaulaaudiofilter),
 	.usetoccata(usetoccata),
 	.toccata_clk_hz(clk_28_hz)
 ) minimig
@@ -1002,6 +1016,7 @@ minimig #(
 //	.right        (                 ),  // audio bitstream right
 	.ldata_mix    (AUDIO_MIX_L      ),  // left DAC data
 	.rdata_mix    (AUDIO_MIX_R      ),  // right DAC data
+	.paula_filter_enable(paula_filter_enable),
 	.ldata_paula  (AUDIO_PAULA_L    ),  // left DAC data
 	.rdata_paula  (AUDIO_PAULA_R    ),  // right DAC data
 	.ldata_toc    (ldata_toc        ),

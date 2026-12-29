@@ -80,6 +80,7 @@ architecture rtl of minimig_icepizero_top is
 	constant RTG_CEA_MODE            : natural := 0;
 
 	-- Internal signals
+	signal audio_window_end : std_logic;
 	signal audio_l	:	std_logic_vector(15 downto 0);
 	signal audio_r	:	std_logic_vector(15 downto 0);
 	signal audio_tick	:	std_logic;
@@ -306,6 +307,7 @@ begin
 
 		AUDIO_HDMI_L => audio_l,
 		AUDIO_HDMI_R => audio_r,
+		AUDIO_WINDOW_END => audio_window_end,
 		AUDIO_TICK => audio_tick,
 
 		PS2_DAT_I => '1',
@@ -457,6 +459,7 @@ begin
 			audio_l	:	in std_logic_vector(15 downto 0);
 			audio_r	:	in std_logic_vector(15 downto 0);
 			sample_en	:	in std_logic;
+			window_end	:	out std_logic;
 			sample	:	out std_logic_vector(31 downto 0)
 		);
 		end component;
@@ -537,6 +540,7 @@ begin
 			clk_pixel => clk_pixel,
 			audio_l => audio_l,
 			audio_r => audio_r,
+			window_end => audio_window_end,
 			sample_en => hdmi_audio_sample_en,
 			sample => hdmi_audio_sample
 		);

@@ -134,6 +134,8 @@ architecture rtl of minimig_fleaohm_top is
 	signal video_mode	:	std_logic_vector(1 downto 0);
 
 -- Audio
+	signal hdmi_l, hdmi_r : std_logic_vector(15 downto 0);
+	signal audio_window_end : std_logic;
 	signal audio_l	:	std_logic_vector(15 downto 0);
 	signal audio_r	:	std_logic_vector(15 downto 0);
 
@@ -335,6 +337,9 @@ PORT map
 
 	AUDIO_PAULA_L => audio_l,
 	AUDIO_PAULA_R => audio_r,
+	AUDIO_HDMI_L => hdmi_l,
+	AUDIO_HDMI_R => hdmi_r,
+	AUDIO_WINDOW_END => audio_window_end,
 	AUDIO_TICK => open,
 
 	PS2_DAT_I => '1',
@@ -440,6 +445,7 @@ genvideo: block
 		audio_l	:	in std_logic_vector(15 downto 0);
 		audio_r	:	in std_logic_vector(15 downto 0);
 		sample_en	:	in std_logic;
+		window_end	:	out std_logic;
 		sample	:	out std_logic_vector(31 downto 0)
 	);
 	end component;
@@ -518,8 +524,9 @@ begin
 	port map (
 		clk => clk_28m,
 		clk_pixel => clk_pixel,
-		audio_l => audio_l,
-		audio_r => audio_r,
+		audio_l => hdmi_l,
+		audio_r => hdmi_r,
+		window_end => audio_window_end,
 		sample_en => hdmi_audio_sample_en,
 		sample => hdmi_audio_sample
 	);

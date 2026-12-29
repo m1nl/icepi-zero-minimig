@@ -30,6 +30,9 @@
         <Source name="../../rtl/akiko/akiko.vhd" type="VHDL" type_short="VHDL" excluded="TRUE">
             <Options/>
         </Source>
+        <Source name="../../rtl/audio/paula_audio_filter.v" type="Verilog" type_short="Verilog">
+            <Options/>
+        </Source>
         <Source name="../../rtl/audio/AudioMix.vhd" type="VHDL" type_short="VHDL">
             <Options/>
         </Source>

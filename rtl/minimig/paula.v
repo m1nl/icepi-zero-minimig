@@ -56,7 +56,7 @@
 // 2013-03-21 - translated & added a new more compatible uart core written by madeho@minimig.net
 
 
-module paula #(parameter usepaulaaudiofilter = 1'b0)
+module paula
 (
 	// system bus interface
   input clk,         // 28 MHz system clock
@@ -127,7 +127,6 @@ module paula #(parameter usepaulaaudiofilter = 1'b0)
 	output  [13:0]secdisp,
   output  floppy_fwr,
   output  floppy_frd,
-  input   filter,
   output insert_sound,
   output eject_sound,
   output  motor_sound,
@@ -316,7 +315,7 @@ paula_floppy pf1
 );
 
 //instantiate audio controller
-paula_audio #(.usepaulaaudiofilter(usepaulaaudiofilter)) ad1
+paula_audio ad1
 (
 	.clk(clk),
   .clk7_en (clk7_en),
@@ -331,8 +330,7 @@ paula_audio #(.usepaulaaudiofilter(usepaulaaudiofilter)) ad1
 	.dmal(audio_dmal),
 	.dmas(audio_dmas),
 	.ldata(ldata),
-	.rdata(rdata),
-	.filter(filter)
+	.rdata(rdata)
 );
 
 

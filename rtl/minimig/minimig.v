@@ -151,7 +151,6 @@ module minimig #(
 	parameter useaga = 1'b1,
 	parameter usertg = 1'b1,
 	parameter wide_hblank = 1'b0,
-	parameter usepaulaaudiofilter = 1'b0,
 	parameter usetoccata = 1'b0,
 	parameter toccata_clk_hz = 28_359_380
 )
@@ -258,6 +257,7 @@ module minimig #(
 	//audio
 	output	[23:0]ldata_mix,	//left DAC data
 	output	[23:0]rdata_mix, 	//right DAC data
+	output wire paula_filter_enable,
 	output	[15:0]ldata_paula,	//left DAC data (Paula only)
 	output	[15:0]rdata_paula, 	//right DAC data (Paula only)
 	output wire [15:0] ldata_toc,   // Toccata left audio
@@ -639,7 +639,9 @@ assign txd = txd_i | ser_midi;
 assign midi_tx = txd_i | ~ser_midi;
 
 //instantiate paula
-paula #(.usepaulaaudiofilter(usepaulaaudiofilter)) PAULA1
+assign paula_filter_enable = ~|audio_filter_mode ? !_led : audio_filter_mode[1];
+
+paula PAULA1
 (
 	.clk(clk),
 	.clk7_en (clk7_en),
@@ -703,7 +705,6 @@ paula #(.usepaulaaudiofilter(usepaulaaudiofilter)) PAULA1
 	.secdisp(secdisp),
 	.floppy_fwr (floppy_fwr),
 	.floppy_frd (floppy_frd),
-	.filter(~|audio_filter_mode ? !_led : audio_filter_mode[1]),
 	.insert_sound(insert_sound_i),
 	.eject_sound(eject_sound_i),
 	.motor_sound(motor_sound_i),

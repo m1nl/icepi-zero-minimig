@@ -12,13 +12,15 @@ module audio_cdc (
   input wire [15:0] audio_r,
 
   input wire        sample_en,
-  output reg [31:0] sample
+  output wire       window_end, // one clk pulse per synchronized acknowledgement
+  output reg [31:0] sample = 0
 );
 
-(* ASYNC_REG = "TRUE" *) reg [1:0] sample_ack_sync;
+(* ASYNC_REG = "TRUE" *) reg [1:0] sample_ack_sync = 0;
 
-reg sample_ack;
-reg sample_ack_seen;
+reg sample_ack = 0;
+reg sample_ack_seen = 0;
+assign window_end = sample_ack_sync[1] != sample_ack_seen;
 
 always @(posedge clk_pixel) begin
   if (sample_en)
@@ -28,7 +30,7 @@ end
 always @(posedge clk) begin
   sample_ack_sync <= {sample_ack_sync[0], sample_ack};
 
-  if (sample_ack_sync[1] != sample_ack_seen) begin
+  if (window_end) begin
     sample          <= {audio_r, audio_l};
     sample_ack_seen <= sample_ack_sync[1];
   end

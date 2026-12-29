@@ -7,7 +7,7 @@ in temporary directories unless an existing Makefile specifies otherwise.
 | Directory | Contents |
 | --- | --- |
 | [`chipset_optimisations/`](chipset_optimisations/README.md) | Focused beam-counter proof and old/new blitter, sprite and mouse comparisons |
-| `audio/` | Standalone Paula LED-filter response, stereo isolation, clipping, bypass and reset |
+| `audio/` | Paula HDMI averaging, LED-filter response, stereo isolation, clipping, bypass and reset |
 | [`input/`](input/README.md) | Firmware event timing, mouse counters, keyboard/OSD delivery and serial key transmission |
 | `rtg_hdmi/` | RTG pixels/repetition, DMA addresses/contention, MMIO, IRQ, FIFO reset, HDMI timing, serializer, clock switching, audio and OSD tests |
 | [`ide/`](ide/README.md) | IDE/FIFO packet phases, abort/reset recovery and ATA read/write tests |
@@ -69,7 +69,7 @@ Verilator by default because Icarus is much slower for these tests; use
 The USB firmware upload test uses GHDL synthesis and Icarus Verilog to connect
 production `cfide` to the USB host and its writable RAM.
 
-Run the standalone Paula audio filter test with Icarus Verilog.
+Run the standalone Paula HDMI averaging and LED filter test with Icarus Verilog.
 
 ```sh
 iverilog -g2005 -s paula_audio_filter_tb -o /tmp/minimig-paula-filter-test \
@@ -115,9 +115,10 @@ RTG frame requests arrive during blanking, one cycle before the first pixel
 request. Standalone raster generators follow the same timing as HDMI so frame
 configuration is registered before FIFO consumption starts.
 
-The audio CDC module has no reset input or HDL initialization. Its bench seeds
-handshake state once at simulation startup and checks capture, hold and clock
-switching afterward; it does not establish FPGA power-up behavior.
+The audio CDC module initializes the held pair and acknowledgement state to
+zero. Its bench checks startup, capture, hold, clock switching and one averaging
+window per HDMI sample. The standalone Paula bench checks the 595/596-clock
+windows, recovery after a stopped pixel clock and the switchable LED filter.
 The separate `audio_counter` case checks the HDMI sample-enable accumulator
 against its original recurrence at native, 66 MHz and 74.25 MHz pixel rates,
 including 44.1/48 kHz audio, asynchronous reset and live native/RTG switching.

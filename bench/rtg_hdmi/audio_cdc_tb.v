@@ -6,11 +6,14 @@ module audio_cdc_tb;
     always begin #(half_period) dst=~dst; end
     reg [15:0] left=0;
     wire [31:0] sample;
+    wire window_end;
     audio_cdc dut (.clk(src),.clk_pixel(dst),
-        .audio_l(left),.audio_r(~left),.sample_en(sample_en),.sample(sample));
+        .audio_l(left),.audio_r(~left),.sample_en(sample_en),.sample(sample),.window_end(window_end));
     always @(posedge src) left<=left+1'b1;
     reg [31:0] captured, held;
-    integer i, j;
+    integer i;
+    integer windows=0;
+    always @(posedge src) if(window_end) windows<=windows+1;
     task sample_mode;
         input real period;
         begin
@@ -22,7 +25,7 @@ module audio_cdc_tb;
                 if(sample!==held) $fatal(1,"pair changed without acknowledgement");
                 sample_en=1;
                 @(posedge dst);captured=sample;
-                if(captured[31:16]!==~captured[15:0])
+                if(windows!=0 && captured[31:16]!==~captured[15:0])
                     $fatal(1,"incoherent stereo capture");
                 @(negedge dst);sample_en=0;
                 repeat(6) @(negedge src);
@@ -32,19 +35,14 @@ module audio_cdc_tb;
         end
     endtask
     initial begin
-        // The current interface has no reset or HDL initial values. Seed the
-        // handshake only at simulation startup; this tests CDC operation,
-        // not whether FPGA configuration supplies these initial values.
-        dut.sample_ack=0;
-        dut.sample_ack_sync=0;
-        dut.sample_ack_seen=0;
-        dut.sample=32'hffff0000;
         #100;
+        if(sample!==0 || windows!=0) $fatal(1,"initial sample or window incorrect");
         sample_mode(7.575757);
         held=sample;
         #100;
         if(sample!==held) $fatal(1,"clock switch changed held pair without acknowledgement");
         sample_mode(17.5);
+        if(windows!=16) $fatal(1,"incorrect number of averaging windows");
         $display("PASS: coherent held audio, acknowledgement CDC and pixel clock switch");
         $finish;
     end
