@@ -21,7 +21,7 @@ def build_cpu(folder):
         run('ghdl', '--synth', '--std=08', '-fsynopsys',
             f'--workdir={folder}', '--latches', '--out=verilog',
             '-ghavertg=1', '-ghavec2p=1', '-ghavecart=0',
-            '-ghaveaudio=0', '-ghaveamigahost=0', 'TG68K', stdout=output)
+            '-ghaveamigahost=0', 'TG68K', stdout=output)
     return cpu
 
 

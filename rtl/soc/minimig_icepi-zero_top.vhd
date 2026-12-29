@@ -226,7 +226,7 @@ begin
 		haveiec => 0,
 		havereconfig => 0,
 		havertg => 1,
-		haveaudio => 0,
+		haveaudio => host_audio,
 		havec2p => 1,
 		haveamigahost => 0,
 		havespirtc => 0,

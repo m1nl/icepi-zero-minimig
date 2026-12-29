@@ -147,6 +147,10 @@
 // 2012-03-23 - fixed sprite enable signal (coppermaster demo)
 
 module minimig #(
+	parameter [15:0] icepi_model = 16'd0, // 0 disables the IcePi Core device
+	parameter icepi_rtg = 1'b0,
+	parameter icepi_c2p = 1'b0,
+	parameter icepi_usb = 1'b0,
 	parameter usevideofilter = 1'b1,
 	parameter useaga = 1'b1,
 	parameter usertg = 1'b1,
@@ -1063,7 +1067,9 @@ minimig_m68k_bridge CPU1
 	.host_ack (host_ack)
 );
 
-wire sel_drivesounds;
+wire [7:0] icepi_base_addr;
+wire       icepi_configured;
+wire       sel_icepi = icepi_configured && cpu_address_out[23:16] == icepi_base_addr;
 
 //instantiate RAM banks mapper
 minimig_bankmapper BMAP1
@@ -1079,7 +1085,6 @@ minimig_bankmapper BMAP1
 	.kickext(sel_kickext),
 	.kick1mb(sel_kick1mb),
 	.cart(sel_cart),
-	.drivesounds(sel_drivesounds),
 //	.aron(1'b0),
 	.ecs(|chipset_config[4:3]),
 	.memory_config(memory_config[3:0]),
@@ -1201,7 +1206,6 @@ gary GARY1
 	.sel_ide(sel_ide),
 	.sel_gayle(sel_gayle),
 	.sel_autoconfig(sel_autoconfig),
-	.sel_drivesounds(sel_drivesounds),
 	// Auto config IO BASE
 	.board_configured(board_configured_i),
 	.toccata_base_addr(toccata_base_addr),
@@ -1248,7 +1252,7 @@ gayle GAYLE1
 
 assign hdd_sound = drivesound_hdd & hdd_sound_i;
 
-reg [9:0] cen_44100_cnt;
+reg [9:0] cen_44100_cnt = 10'd0;
 
 assign cen_44100 = (cen_44100_cnt == 0);
 
@@ -1312,7 +1316,29 @@ assign allow32bit= &cpu_config[1:0];
 assign allow32bit = 1'b0;
 `endif
 
-minimig_autoconfig#(.TOCCATA_SND(MMTOC),.CONTROL_BOARD(MMCB)) autoconfig
+// IcePi Core reports hardware features, independent of the current OSD settings.
+// Bit 4 indicates IDE packet transport even with no CD-ROM attached.
+localparam [15:0] ICEPI_CAPS = {11'b0, 1'b1, (icepi_usb != 0), (MMTOC != 0),
+                               (icepi_c2p != 0), (icepi_rtg != 0)};
+reg [15:0] icepi_data;
+always @(*) begin
+	icepi_data = 16'h0000;
+	if (sel_icepi && cpu_rd) begin
+		case ({cpu_address_out[15:1], 1'b0})
+			16'h0000: icepi_data = 16'h4943; // "IC"
+			16'h0002: icepi_data = 16'h0001; // Interface version
+			16'h0004: icepi_data = icepi_model;
+			16'h0006: icepi_data = ICEPI_CAPS;
+			default:  icepi_data = 16'h0000;
+		endcase
+	end
+end
+
+minimig_autoconfig #(
+	.TOCCATA_SND(MMTOC),
+	.CONTROL_BOARD(MMCB),
+	.ICEPI_CORE(icepi_model != 0)
+) autoconfig
 (
 	.clk(clk),
 	.clk7_en(clk7_en),
@@ -1331,6 +1357,8 @@ minimig_autoconfig#(.TOCCATA_SND(MMTOC),.CONTROL_BOARD(MMCB)) autoconfig
 	.board_configured(board_configured_i),
 	.board_shutup(),
 	.autoconfig_done(),
+	.icepi_configured(icepi_configured),
+	.icepi_base_addr(icepi_base_addr),
 	.toccata_base_addr(toccata_base_addr),
 	.control_base_addr(control_base_addr)
 );
@@ -1447,6 +1475,7 @@ assign cpu_data_in[15:0] = gary_data_out[15:0]
 				| rtc_data_out
 				| toc_data_out[15:0]
 				| ctrl_data_out
+				| icepi_data
 				| autoconfig_data_out;
 
 assign custom_data_out[15:0] = agnus_data_out[15:0]

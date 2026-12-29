@@ -6,10 +6,12 @@ SANITIZE ?= -fsanitize=address,undefined
 CFLAGS := -std=c99 -g -Wall -Wextra -Wno-int-to-pointer-cast
 
 .PHONY: test
-test: $(BUILD_DIR)/osd_capture_test $(BUILD_DIR)/boot_retry_test $(BUILD_DIR)/keyboard_queue_test $(BUILD_DIR)/atapi_test $(BUILD_DIR)/fat_test $(BUILD_DIR)/hdd_bounds_test $(BUILD_DIR)/hdd_bounds_read_unchecked_test $(BUILD_DIR)/mmc_error_test $(BUILD_DIR)/boot_spi_test $(BUILD_DIR)/boot_minfat_test
+test: $(BUILD_DIR)/drivesounds_test $(BUILD_DIR)/osd_capture_test $(BUILD_DIR)/boot_retry_test $(BUILD_DIR)/keyboard_queue_test $(BUILD_DIR)/atapi_test $(BUILD_DIR)/fat_test $(BUILD_DIR)/hdd_bounds_test $(BUILD_DIR)/hdd_bounds_read_unchecked_test $(BUILD_DIR)/mmc_error_test $(BUILD_DIR)/boot_spi_test $(BUILD_DIR)/boot_minfat_test
+	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/drivesounds_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/osd_capture_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/boot_retry_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/boot_retry_test no-usb-image
+	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/boot_retry_test usb-image audio
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/keyboard_queue_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/atapi_test
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD_DIR)/fat_test
@@ -53,3 +55,6 @@ $(BUILD_DIR)/boot_retry_test: boot_retry_test.c $(FW)/main.c $(wildcard $(FW)/*.
 
 $(BUILD_DIR)/osd_capture_test: osd_capture_test.c keyboard_queue_test.c $(FW)/keyboard.c $(FW)/osd.c $(wildcard $(FW)/*.h) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(SANITIZE) -Wno-sign-compare -Wno-unused-variable -ffunction-sections -fdata-sections -I$(ROOT)/EightThirtyTwo/lib832 osd_capture_test.c -Wl,--gc-sections -o $@
+
+$(BUILD_DIR)/drivesounds_test: drivesounds_test.c $(FW)/drivesounds.c $(wildcard $(FW)/*.h) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(SANITIZE) -ffunction-sections -fdata-sections -I$(FW) $< -Wl,--gc-sections -o $@

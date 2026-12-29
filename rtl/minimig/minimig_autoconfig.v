@@ -2,7 +2,8 @@
 
 module minimig_autoconfig #(
 	parameter TOCCATA_SND = 1'b0, // Toccata sound card enabled?
-	parameter CONTROL_BOARD = 1'b0 // Control board enabled?
+	parameter CONTROL_BOARD = 1'b0, // Control board enabled?
+	parameter ICEPI_CORE = 1'b0
 ) (
 	input clk,
 	input clk7_en,
@@ -22,7 +23,9 @@ module minimig_autoconfig #(
 	output reg [5:0] board_shutup,
 	output reg [7:0] toccata_base_addr, // Base address for the cards
 	output reg [7:0] control_base_addr, // Base address for the cards
-	output reg autoconfig_done
+	output reg autoconfig_done,
+	output reg icepi_configured,
+	output reg [7:0] icepi_base_addr
 );
 
 
@@ -33,9 +36,14 @@ reg [8:0] roma_wr;
 wire [3:0] rom_q;
 reg rom_we;
 
+// All existing chains end at page 7. Offer the optional IcePi Core device there once.
+reg icepi_shutup;
+wire icepi_pending = ICEPI_CORE && acdevice == 3'b111 && !icepi_configured && !icepi_shutup;
+wire chain_done = acdevice == 3'b111 && !icepi_pending;
+
 assign roma_rd[5:0] = address_in[6:1];
 assign roma_rd[8:6] = acdevice;
-assign data_out = sel ? {rom_q,12'hfff} : 16'h0000;
+assign data_out = sel ? (chain_done ? 16'hffff : {rom_q,12'hfff}) : 16'h0000;
 
 minimig_autoconfig_rom acrom
 (
@@ -63,9 +71,11 @@ begin
 		board_shutup<=6'b000000;
 		autoconfig_done<=1'b0;
 		toccata_base_addr<=8'h0;
+		icepi_configured <= 1'b0;
+		icepi_shutup <= 1'b0;
+		icepi_base_addr <= 8'h00;
 	end
-	
-	if(init)
+	else if(init)
 	begin
 		case(fastram_config)
 			2'b00 : ramsize <= 4'b1111;  // don't care, disabled
@@ -76,14 +86,14 @@ begin
 		roma_wr[8:0] <= 9'h001;	// Write address for modifying size of ZII RAM.
 		rom_we<=1'b1;
 	
-		// Either 1st board (ZII fast RAM) or null board if RAM is disabled
+		// Skip RAM when disabled. Page 7 offers IcePi Core or ends the chain.
 		acdevice <= |fastram_config ? 3'b000 : (TOCCATA_SND == 1'b1 ? 3'b101 : 3'b111);
 		init<=1'b0;
 	end
 	else
 	begin
 		if(clk7_en && sel)
-			autoconfig_done <= (acdevice==3'b111) ? 1'b1 : 1'b0;
+			autoconfig_done <= chain_done;
 	
 		if(clk7_en && sel && (lwr|hwr))
 		begin
@@ -102,13 +112,18 @@ begin
 							end
 						3'b101: begin // Toccata sound card
 								board_configured[4] <= 1'b1;
-								acdevice<=CONTROL_BOARD ? 3'b110 : 3'b111; // NULL device to terminate the chain
+								acdevice<=CONTROL_BOARD ? 3'b110 : 3'b111;
 								toccata_base_addr <= data_in[7:0]; // Store Toccata base address
 							end
 						3'b110: begin // Minimig Control board
 								board_configured[5] <= 1'b1;
-								acdevice<=3'b111; // NULL device to terminate the chain
-								control_base_addr <= data_in[7:0]; // Store Toccata base address
+								acdevice<=3'b111;
+								control_base_addr <= data_in[7:0];
+							end
+						3'b111: if (hwr && icepi_pending) begin
+								// The final Zorro II byte write carries A23:A16 on D15:D8.
+								icepi_base_addr <= data_in[15:8];
+								icepi_configured <= 1'b1;
 							end
 						default :
 							;
@@ -140,12 +155,12 @@ begin
 								if (TOCCATA_SND == 1'b1) begin
 									acdevice<=3'b101; // Toccata sound card
 								end else begin
-									acdevice<=CONTROL_BOARD ? 3'b110 : 3'b111; // Either control board or NULL device to terminate the chain
+									acdevice<=CONTROL_BOARD ? 3'b110 : 3'b111;
 								end
 							end
 						3'b100 : begin // ETH
 								board_configured[3] <= 1'b1;
-								acdevice<=3'b111; // NULL device to terminate the chain
+								acdevice<=3'b111;
 							end
 						default:
 							;
@@ -154,13 +169,14 @@ begin
 				9'h04c : begin // Zorro II / III shut up register
 					case(acdevice)
 						3'b101: begin // Shut up Toccata Sound card
-								acdevice<=CONTROL_BOARD ? 3'b110 : 3'b111; // Either control board or NULL device to terminate the chain
+								acdevice<=CONTROL_BOARD ? 3'b110 : 3'b111;
 								board_shutup[4] <= 1'b1;
 							end
 						3'b110: begin // Shut up Control board
-								acdevice<=3'b111; // NULL device to terminate the chain
+								acdevice<=3'b111;
 								board_shutup[5] <= 1'b1;
 							end
+						3'b111: if (hwr && icepi_pending) icepi_shutup <= 1'b1;
 						default:
 							;
 					endcase

@@ -470,14 +470,9 @@ generate
 	end
 endgenerate
 
-// Audio for CD images
-wire aud_int;
-reg [15:0] aud_left;
-reg [15:0] aud_right;    // sigma-delta DAC output right
-
-reg aud_tick;
-reg aud_tick_d;
-reg aud_next;
+// The 832 accesses its sample buffer directly through the host SDRAM port.
+wire [15:0] aud_left;
+wire [15:0] aud_right;
 
 wire [25:0] aud_addr;
 wire [15:0] aud_sample;
@@ -485,48 +480,60 @@ wire [15:0] aud_sample;
 wire aud_ramreq;
 wire aud_ramack;
 wire aud_rampri;
-wire [15:0] aud_fromram;
 wire aud_fill;
 wire aud_ena_host;
-wire aud_ena_cpu;
 
+wire [15:0] aud_fromram;
 wire [25:0] aud_ramaddr;
-assign aud_ramaddr[15:0]=aud_addr[15:0];
-assign aud_ramaddr[25:16]=10'b0001101111;  // 0x6f0000 in SDRAM, 0x040000 to host, 0xec0000 to Amiga
 
-wire [25:0] aud_baseaddr=26'b0;
+assign aud_ramaddr[15: 0] = aud_addr[15:0];
+assign aud_ramaddr[25:16] = 10'b0001101111;  // 0x6f0000 in SDRAM, 0x070000 to host
 
-reg [9:0] aud_ctr;
-always @(posedge CLK_28) begin
-	aud_tick <= 1'b0;
-	aud_ctr <= aud_ctr+1;
-
-	if (aud_ctr == 10'd642) begin
-		aud_tick <= 1'b1;
-		aud_ctr <= 10'd0;
-	end
-end
-
-//  tick:   0 0 1 1 1 1 0 0
-//  tick_d: 0 0 0 1 1 1 1 0
-// tick^tick_d  1 0 0 0 1 0
-always @(posedge CLK_114) begin
-	aud_tick_d<=aud_tick;
-	aud_next<=aud_tick ^ aud_tick_d;
-	if (aud_tick_d==1)
-		aud_left<={aud_sample[7:0],aud_sample[15:8]};
-	else
-		aud_right<={aud_sample[7:0],aud_sample[15:8]};
-end
+wire [25:0] aud_baseaddr = 26'b0;
 
 generate
-	if (haveaudio) begin
-		// We can use the same type of FIFO as we use for video.
-		VideoStream #(.fifodepth(9),.burstdepth(3),.signalwidth(16)) myaudiostream
+	if (haveaudio) begin : gen_host_audio
+		// AUDIO_TICK also advances the 832 timer. Its pulse lasts four CLK_114
+		// cycles, leaving time for a FIFO read on each edge. Start on a full
+		// tick after the first SDRAM burst and publish both channels together.
+		reg tick_d, primed, read_left, read_right;
+		reg [15:0] left, pair_left, pair_right;
+
+		assign aud_left = pair_left;
+		assign aud_right = pair_right;
+
+		wire [15:0] pcm = {aud_sample[7:0], aud_sample[15:8]};
+
+		always @(posedge CLK_114) begin
+			tick_d <= AUDIO_TICK;
+
+			if (!aud_ena_host) begin
+				primed <= 1'b0;
+				read_left <= 1'b0;
+				read_right <= 1'b0;
+				pair_left <= 16'd0;
+				pair_right <= 16'd0;
+
+			end else begin
+				if (aud_fill && !AUDIO_TICK) primed <= 1'b1;
+
+				read_left <= primed && AUDIO_TICK && !tick_d;
+				read_right <= primed && !AUDIO_TICK && tick_d;
+
+				if (read_left) left <= pcm;
+				if (read_right) begin
+					pair_left <= left;
+					pair_right <= pcm;
+				end
+			end
+		end
+
+		// Use the same type of FIFO as for video.
+		VideoStream myaudiostream
 		(
 			.clk(CLK_114),
-			.reset_n(aud_ena_host | aud_ena_cpu),
-			.enable(aud_ena_host | aud_ena_cpu),
+			.reset_n(aud_ena_host),
+			.enable(aud_ena_host),
 			.baseaddr(aud_baseaddr),
 			// SDRAM interface
 			.a(aud_addr),
@@ -536,13 +543,17 @@ generate
 			.d(aud_fromram),
 			.fill(aud_fill),
 			// Display interface
-			.rdreq(aud_next),
+			.rdreq(read_left | read_right),
 			.q(aud_sample)
 		);
-	end else begin
+
+	end else begin : gen_no_host_audio
 		assign aud_ramreq = 0;
 		assign aud_rampri = 0;
-		assign aud_sample = 0;
+		assign aud_addr = 26'd0;
+		assign aud_sample = 16'd0;
+		assign aud_left = 16'd0;
+		assign aud_right = 16'd0;
 	end
 endgenerate
 
@@ -578,8 +589,8 @@ assign tg68_cpustate=4'b00101;
 assign tg68_long_cand=1'b0;
 assign tg68_cin_lo=16'b0;
 assign tg68_nrst_out=1'b1;
-`else
 
+`else
 always @(posedge CLK_114, negedge tg68_rst) begin
 	if (!tg68_rst)
 		tg68_rstn_sync <= 2'b00;
@@ -592,7 +603,6 @@ assign tg68_rstn = tg68_rstn_sync[1];
 TG68K #(
 	.usethrottle(usethrottle),
 	.havertg(havertg),
-	.haveaudio(haveaudio),
 	.havec2p(havec2p),
 	.haveamigahost(haveamigahost),
 	.havecart(havecart),
@@ -652,10 +662,6 @@ TG68K #(
 	.ramuds       (tg68_cuds        ),
 	.CACR_out     (tg68_CACR_out    ),
 	.VBR_out      (tg68_VBR_out     ),
-	// Audio signals
-	.audio_buf(aud_addr[15]),
-	.audio_ena(aud_ena_cpu),
-	.audio_int(aud_int),
 	// RTG signals
 	.rtg_reg_addr(rtg_reg_addr),
 	.rtg_reg_req(rtg_reg_req),
@@ -869,13 +875,13 @@ paula_audio_filter #(.LED_FILTER(usepaulaaudiofilter)) hdmi_paula (
 function [15:0] mix_pcm;
 	input signed [15:0] paula_sample;
 	input signed [15:0] toccata_sample;
-	reg signed [16:0] sum;
+	input signed [15:0] host_sample;
+	reg signed [17:0] sum;
 	begin
-		sum = $signed({paula_sample[15], paula_sample}) +
-		      $signed({toccata_sample[15], toccata_sample});
-		if (sum > 17'sd32767)
+		sum = paula_sample + toccata_sample + host_sample;
+		if (sum > 18'sd32767)
 			mix_pcm = 16'h7fff;
-		else if (sum < -17'sd32768)
+		else if (sum < -18'sd32768)
 			mix_pcm = 16'h8000;
 		else
 			mix_pcm = sum[15:0];
@@ -883,7 +889,7 @@ function [15:0] mix_pcm;
 endfunction
 
 generate
-	if (usetoccata) begin : gen_hdmi_mix
+	if (usetoccata || haveaudio) begin : gen_hdmi_mix
 		reg [15:0] left_pcm;
 		reg [15:0] right_pcm;
 
@@ -892,8 +898,8 @@ generate
 				left_pcm <= 16'd0;
 				right_pcm <= 16'd0;
 			end else begin
-				left_pcm <= mix_pcm(paula_hdmi_l, ldata_toc);
-				right_pcm <= mix_pcm(paula_hdmi_r, rdata_toc);
+				left_pcm <= mix_pcm(paula_hdmi_l, ldata_toc, aud_left);
+				right_pcm <= mix_pcm(paula_hdmi_r, rdata_toc, aud_right);
 			end
 		end
 
@@ -905,11 +911,16 @@ generate
 	end
 endgenerate
 
-// RTG is independent of Agnus; leave its timing shadow functionality disabled.
 minimig #(
+`ifdef MINIMIG_ICEPI_MODEL
+	.icepi_model(`MINIMIG_ICEPI_MODEL),
+	.icepi_rtg(havertg == 1),
+	.icepi_c2p(havec2p == 1),
+	.icepi_usb(haveusbhid == 1),
+`endif
 	.usevideofilter(havevideofilter),
 	.useaga(haveaga),
-	.usertg(1'b0),
+	.usertg(1'b0),  // RTG is independent of Agnus; leave its timing shadow functionality disabled.
 	.wide_hblank(0),
 	.usetoccata(usetoccata),
 	.toccata_clk_hz(clk_28_hz)
@@ -1061,7 +1072,7 @@ minimig #(
 	.osd_write_data(osd_write_data  ),
 	.osd_enabled  (osd_enabled      ),
 	.ext_int2     (rtg_irq_28       ),
-	.ext_int6     (aud_int          ),
+	.ext_int6     (1'b0             ),
 	.ram_64meg    (ram_64meg        )
 );
 `endif
@@ -1126,7 +1137,6 @@ cfide #(
 	.audio_ena(aud_ena_host),
 	.audio_clear(),
 	.audio_buf(aud_addr[15]),
-	.audio_amiga(aud_ena_cpu),
 	.vbl_int(vblank_amiga),
 	.interrupt(host_interrupt),
 	.amiga_key(c64_translated_key),

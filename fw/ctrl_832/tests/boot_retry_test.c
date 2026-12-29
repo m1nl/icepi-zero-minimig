@@ -6,7 +6,8 @@
 #include "../hardware.h"
 
 #undef PLATFORM
-#define PLATFORM 0
+static unsigned short platform;
+#define PLATFORM platform
 #undef HW_SPI
 static volatile unsigned char spi_registers[16];
 #define HW_SPI(x) spi_registers[x]
@@ -34,6 +35,7 @@ static int AckInterrupt(void) { return 0; }
 static jmp_buf finished;
 static unsigned int attempts, completed_boots, ui_calls, error_pages, disk_calls;
 static unsigned int usb_firmware_load_calls;
+static unsigned int sound_loads, audio_clears, sound_enables, sound_fills;
 static int usb_firmware_present, usb_firmware_loaded;
 static int guest_held;
 static int space_down;
@@ -112,11 +114,11 @@ void fpga_init(void) {
 unsigned char OsdGetCtrl(void) { return KEY_F2; }
 char BootPrint(const char *text) { (void)text; return 0; }
 void BootPrintEx(char *text) { (void)text; }
-int drivesounds_init(const char *filename) { (void)filename; return 0; }
-int drivesounds_loaded(void) { return 0; }
-void drivesounds_enable(int type) { (void)type; }
-int drivesounds_fill(void) { return 0; }
-void audio_clear(void) {}
+int drivesounds_init(const char *filename) { (void)filename; ++sound_loads; return 1; }
+int drivesounds_loaded(void) { return sound_loads != 0; }
+void drivesounds_enable(int type) { assert(type == config.drivesounds); ++sound_enables; }
+int drivesounds_fill(void) { ++sound_fills; return 0; }
+void audio_clear(void) { ++audio_clears; }
 void KeyboardService(void) {}
 void KeyboardPoll(void) { EnableInterrupts(); }
 int KeyboardKeyDown(unsigned char key) { assert(key == KEY_SPACE); return space_down; }
@@ -162,8 +164,13 @@ void HandleUI(void) {
 
 int main(int argc, char **argv) {
     (void)argv;
-    usb_firmware_present = argc == 1;
+    usb_firmware_present = argc != 2;
+    if (argc == 3) platform = 1 << PLATFORM_AUDIO;
     if (!setjmp(finished)) firmware_main();
+    assert(sound_loads == (platform ? completed_boots : 0));
+    assert(sound_enables == sound_loads && audio_clears == sound_loads);
+    assert(sound_fills == (platform ? ui_calls : 0));
+    puts(platform ? "PASS: controller audio enabled" : "PASS: no sample load or audio service without playback hardware");
     puts("PASS: repeated SD/mount failures, deferred UI retries, recovery, normal reboot and early interrupt setup");
     puts("PASS: Space cold boot overrides loaded modes, detects presses during config/ROM loading before reset release and is not sticky");
     puts(usb_firmware_present ? "PASS: splash receives USB firmware loaded status" :

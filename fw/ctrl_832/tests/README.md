@@ -14,7 +14,10 @@ Override `SANITIZE=` only when the compiler lacks sanitizer support.
   Cold-boot checks cover Space overriding loaded video modes, release during
   configuration loading, a press detected after loading, a Space press during
   ROM loading restoring mode 0 before reset release, and a later ordinary boot
-  preserving its loaded mode.
+  preserving its loaded mode. It checks that sample loading, audio buffer
+  initialization and drive-sound service run only with `PLATFORM_AUDIO`.
+- `drivesounds_test.c` checks the optional 832 mixer with simulated sample
+  ticks, including timer and buffer wrap, stereo packing, start and stop.
 - `atapi_test.c` exercises the production image and packet modules using
   in-memory files and scripted SPI: ISO/random/end reads, single- and multi-file
   mixed CUE tracks, raw Mode 1/XA Form 1 payloads, Form 2 rejection, invalid images,

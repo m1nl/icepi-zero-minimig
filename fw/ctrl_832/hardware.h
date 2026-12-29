@@ -12,9 +12,8 @@
 #define AUDIO (*(volatile unsigned char *)0x0fffffb3)
 #define AUDIOF_CLEAR 2
 #define AUDIOF_ENA 1
-#define AUDIOF_AMIGA 2
 
-/* AUDIO_BUFFER at host address 0x70000, is 0xef0000 in Amiga space */
+/* The 832 bridge maps this host buffer to SDRAM at 0x6f0000. */
 #define AUDIO_BUFFER 0x70000
 /* We have two alternating buffers of this size */
 #define AUDIO_BUFFER_SIZE 0x8000

@@ -38,7 +38,6 @@ module firmware_upload_tb;
       .debugRxD            (1'b1),
       .menu_button         (1'b1),
       .audio_buf           (1'b0),
-      .audio_amiga         (1'b0),
       .vbl_int             (1'b0),
       .c64_keys            (64'd0),
       .c64_present         (1'b0),

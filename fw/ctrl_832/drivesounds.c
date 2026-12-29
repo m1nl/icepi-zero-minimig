@@ -44,6 +44,19 @@ struct dseventbuffer
 
 struct dseventbuffer drivesounds;
 
+/* HW_TIMER is the 24-bit sample counter shifted left by eight. */
+static int sound_time(void)
+{
+	return (HW_TIMER >> 8) & 0xffffff;
+}
+
+/* Duplicate one byte-swapped mono sample into the stereo FIFO word. */
+static unsigned int stereo_sample(int sample)
+{
+	unsigned int word = ((sample & 255) << 8) | ((sample >> 8) & 255);
+	return word | (word << 16);
+}
+
 
 void drivesounds_enable(int type)
 {
@@ -54,7 +67,7 @@ void drivesounds_disable(int type)
 {
 	drivesounds.enabled&=~type;
 	if(!drivesounds.enabled)
-		audio_stop();
+		drivesounds_stop();
 }
 
 
@@ -65,7 +78,7 @@ void drivesounds_queueevent(enum DriveSound_Type type)
 		if(!drivesounds.active)
 			drivesounds_start();
 		drivesounds.events[drivesounds.in].type=type;
-		drivesounds.events[drivesounds.in].timestamp=HW_TIMER; /* Add some jitter */
+		drivesounds.events[drivesounds.in].timestamp=sound_time(); /* Add some jitter */
 		drivesounds.in=(drivesounds.in+1)&(DSEVENTBUFFER_SIZE-1);
 	}
 }
@@ -85,7 +98,7 @@ void drivesounds_start()
 	{
 		drivesounds.active=1;
 		drivesounds.silence=0;
-		drivesounds.timestamp=HW_TIMER;
+		drivesounds.timestamp=sound_time();
 		drivesounds.cursor=0;
 		drivesounds.playing=0;
 	}
@@ -123,11 +136,10 @@ void drivesounds_finishsound(int i)
 void drivesounds_render(int timestamp)
 {
 	int samples;
-	int *buf=(int *)AUDIO_BUFFER;
+	unsigned int *buf;
 	short *src,*src2,*src3;
 	int srcs,srcs2,srcs3;
 	int i;
-	int b1,b2;
 
 	if(!drivesounds.loaded)
 	{
@@ -135,12 +147,9 @@ void drivesounds_render(int timestamp)
 		return;
 	}
 
-	samples=(timestamp-drivesounds.timestamp);
-	if(samples<0)
-		samples+=65536;
-	if(samples>127)
-		samples=127;
-	samples*=256;
+	samples=(timestamp-drivesounds.timestamp) & 0xffffff;
+	if(samples>=AUDIO_BUFFER_SIZE)
+		samples=AUDIO_BUFFER_SIZE-1;
 
 //	printf("Rendering %d samples\n",samples);
 
@@ -197,12 +206,10 @@ void drivesounds_render(int timestamp)
 		if(src3 && ((drivesounds.sounds[srcs3].length-drivesounds.sounds[srcs3].cursor)<span))
 			span=drivesounds.sounds[srcs3].length-drivesounds.sounds[srcs3].cursor;
 
-		buf=(int *)AUDIO_BUFFER;
+		buf=(unsigned int *)AUDIO_BUFFER;
 		buf+=drivesounds.cursor>>1;
-		b1=drivesounds.cursor&0x4000;
 		drivesounds.cursor+=2*span;
 		drivesounds.cursor&=(AUDIO_BUFFER_SIZE)-1;
-		b2=drivesounds.cursor&0x4000;
 
  		samples-=span;
 
@@ -212,18 +219,8 @@ void drivesounds_render(int timestamp)
 			drivesounds.sounds[srcs].cursor+=span;
 			drivesounds.sounds[srcs2].cursor+=span;
 			drivesounds.sounds[srcs3].cursor+=span;
-			if(!(AUDIO&AUDIOF_AMIGA))
-			{
-				while(span--)
-				{
-					int c=*src++;
-					c+=*src2++;
-					c+=*src3++;
-					c=((c&255)<<8) | ((c>>8)&255);
-					c=c*0x10001;
-					*buf++=c;
-				}
-			}
+			while(span--)
+				*buf++=stereo_sample(*src++ + *src2++ + *src3++);
 			if(drivesounds.sounds[srcs].cursor>=drivesounds.sounds[srcs].length)
 				drivesounds_finishsound(srcs);
 			if(drivesounds.sounds[srcs2].cursor>=drivesounds.sounds[srcs2].length)
@@ -236,17 +233,8 @@ void drivesounds_render(int timestamp)
 			drivesounds.silence=0;
 			drivesounds.sounds[srcs].cursor+=span;
 			drivesounds.sounds[srcs2].cursor+=span;
-			if(!(AUDIO&AUDIOF_AMIGA))
-			{
-				while(span--)
-				{
-					int c=*src++;
-					c+=*src2++;
-					c=((c&255)<<8) | ((c>>8)&255);
-					c=c*0x10001;
-					*buf++=c;
-				}
-			}
+			while(span--)
+				*buf++=stereo_sample(*src++ + *src2++);
 			if(drivesounds.sounds[srcs].cursor>=drivesounds.sounds[srcs].length)
 				drivesounds_finishsound(srcs);
 			if(drivesounds.sounds[srcs2].cursor>=drivesounds.sounds[srcs2].length)
@@ -256,34 +244,26 @@ void drivesounds_render(int timestamp)
 		{
 			drivesounds.silence=0;
 			drivesounds.sounds[srcs].cursor+=span;
-			if(!(AUDIO&AUDIOF_AMIGA))
-			{
-				while(span--)
-				{
-					int c=*src++;
-					c=((c&255)<<8) | ((c>>8)&255);
-					c=c*0x10001;
-					*buf++=c;
-				}
-			}
+			while(span--)
+				*buf++=stereo_sample(*src++);
 			if(drivesounds.sounds[srcs].cursor>=drivesounds.sounds[srcs].length)
 				drivesounds_finishsound(srcs);
 		}
 		else if(span)
 		{
 			drivesounds.silence+=span;
-			if(!(AUDIO&AUDIOF_AMIGA))
-			{
-				while(span--)
-					*buf++=0;
-			}
+			while(span--)
+				*buf++=0;
 		}
 	}
 
 	if(drivesounds.silence>=AUDIO_BUFFER_SIZE)
 		drivesounds_stop();
 	else if(drivesounds.active && !drivesounds.playing && drivesounds.cursor&0x4000)
-		audio_start();	// Start playing audio once the first buffer is full...
+	{
+		audio_start();	// Start playing audio once the first buffer is full.
+		drivesounds.playing=1;
+	}
 
 	drivesounds.timestamp=timestamp;
 }
@@ -336,7 +316,7 @@ int pickstep(int maxactive,enum DriveSound_Type type)
 		}
 	}
 	while(count>maxactive);
-	step=HW_TIMER&3;
+	step=sound_time()&3;
 	while(drivesounds.sounds[type+step].active)
 		step=(step+1)&3;
 	return(step);
@@ -405,7 +385,7 @@ int drivesounds_fill()
 			}
 		}
 		//	printf("Rendering remainder\n");
-		drivesounds_render(HW_TIMER);
+		drivesounds_render(sound_time());
 	}
 	return(drivesounds.active);
 }

@@ -28,6 +28,33 @@ This minimig variant has been upgraded with [AGA chipset](http://en.wikipedia.or
 * has an implementation of the [Akiko](https://en.wikipedia.org/wiki/Amiga_custom_chips#Akiko) chunky to planar converter
 * RTG framebuffer video with a Picasso96 driver and uniform 1×, 2× or 3× pixel repetition
 
+## IcePi Core identification
+
+IcePi Zero, Zero XL and FleaFPGA Ohm expose a shared, read-only Zorro II
+device. The provisional manufacturer and product IDs are `$139C/$31`.
+Use `FindConfigDev(NULL, 0x139c, 0x31)`, check that the board is configured
+and read 16-bit words relative to `cd_BoardAddr`. Leave the device available
+to other software. AmigaOS assigns the 64 KiB window at boot.
+
+| Offset | Meaning |
+| --- | --- |
+| `$00` | Signature `$4943` (IC) |
+| `$02` | Interface version `$0001` |
+| `$04` | Model 1 for Zero, 2 for Zero XL, 3 for FleaFPGA Ohm |
+| `$06` | Hardware features in bits 0 through 4, respectively RTG, Akiko C2P, Toccata, USB HID and IDE packet support |
+
+The feature bits describe the FPGA build. They stay the same when the user
+changes the OSD configuration. Ignore reserved bits. The device is present
+even without Fast RAM or RTG. Check bit 0 before reading the separate RTG
+signature at `$B8010E`.
+
+The Amiga-side drive-sound upload window at `$EB0000–$EFFFFF` has been
+removed. IcePi Zero XL enables 832 drive-sound playback. The controller loads
+`DRIVESND.BIN` from the SD-card root and streams samples from its own SDRAM
+buffer. The OSD shows the sound controls when the samples load successfully.
+IcePi Zero and FleaFPGA Ohm keep drive-sound playback disabled.
+Paula and Toccata audio work independently.
+
 ## RTG video (Picasso96)
 
 RTG uses a framebuffer in Fast RAM. On IcePi Zero, IcePi Zero XL, Flea E5 and FleaFPGA Ohm, one HDMI profile applies to all Picasso96 modes. Both rasters share the board's RTG pixel clock. Native Amiga video is selected at boot until Picasso96 enables RTG.

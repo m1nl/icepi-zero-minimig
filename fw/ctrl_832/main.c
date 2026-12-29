@@ -141,7 +141,7 @@ void RequestColdBoot(void) {
 	coldboot_pending=1;
 }
 
-static void ColdBoot(void) {
+static void ColdBoot(int haveaudio) {
 	int result=0;
 	int key;
 	int override=0;
@@ -210,8 +210,10 @@ static void ColdBoot(void) {
 		ApplyConfiguration(0,0,1);
 	}
 
-	drivesounds_init("DRIVESNDBIN");
-	ClearError(ERROR_FILESYSTEM); /* Don't report a missing drivesnd.bin */
+	if (haveaudio) {
+		drivesounds_init("DRIVESNDBIN");
+		ClearError(ERROR_FILESYSTEM); /* Don't report a missing drivesnd.bin */
+	}
 
 	BootPrintEx("Loading kickstart ROM...");
 	result = ApplyConfiguration(1,1,0);
@@ -229,9 +231,11 @@ static void ColdBoot(void) {
 
 	EnableInterrupts();
 
-	audio_clear();
-	if (drivesounds_loaded())
-		drivesounds_enable(config.drivesounds);
+	if (haveaudio) {
+		audio_clear();
+		if (drivesounds_loaded())
+			drivesounds_enable(config.drivesounds);
+	}
 }
 
 struct cdimage cd;
@@ -246,6 +250,7 @@ int main(void) {
 	int rtc=PLATFORM & (1<<PLATFORM_SPIRTC);
 	int clockport=PLATFORM & (1<<PLATFORM_CLOCKPORT);
 	int cartridge=PLATFORM & (1<<PLATFORM_C64CARTRIDGE);
+	int haveaudio=PLATFORM & (1<<PLATFORM_AUDIO);
 
 	ClearError(ERROR_ALL);
 	SetIntHandler(inthandler);
@@ -259,11 +264,12 @@ int main(void) {
 	{
 		if (coldboot_pending) {
 			coldboot_pending=0;
-			ColdBoot();
+			ColdBoot(haveaudio);
 		}
 
 		KeyboardPoll();
-		drivesounds_fill();
+		if (haveaudio)
+			drivesounds_fill();
 
 		if (cartridge && c64keyboard_checkreset())
 			OsdDoReset(SPI_RST_USR | SPI_RST_CPU,0);

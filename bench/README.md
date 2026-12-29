@@ -7,7 +7,8 @@ in temporary directories unless an existing Makefile specifies otherwise.
 | Directory | Contents |
 | --- | --- |
 | [`chipset_optimisations/`](chipset_optimisations/README.md) | Focused beam-counter proof and old/new blitter, sprite and mouse comparisons |
-| `audio/` | Paula HDMI averaging, LED-filter response, stereo isolation, clipping, bypass and reset |
+| `audio/` | Paula HDMI averaging, LED-filter response, clipping, reset and optional 832 stereo playback |
+| `autoconfig/` | IcePi Core identification, Zorro II enumeration, shut-up, reset and RAM isolation |
 | [`input/`](input/README.md) | Firmware event timing, mouse counters, keyboard/OSD delivery and serial key transmission |
 | `rtg_hdmi/` | RTG pixels/repetition, DMA addresses/contention, MMIO, IRQ, FIFO reset, HDMI timing, serializer, clock switching, audio and OSD tests |
 | [`ide/`](ide/README.md) | IDE/FIFO packet phases, abort/reset recovery and ATA read/write tests |
@@ -30,6 +31,8 @@ Firmware regression tests for ATAPI, HDD, FAT and SD access live in
 Run from the repository root (the Python runners also work from other directories):
 
 ```sh
+make -C bench/autoconfig test
+make -C bench/audio test
 make -C bench/input test
 make -C bench/ide test
 make -C bench/sd test
@@ -69,7 +72,14 @@ Verilator by default because Icarus is much slower for these tests; use
 The USB firmware upload test uses GHDL synthesis and Icarus Verilog to connect
 production `cfide` to the USB host and its writable RAM.
 
-Run the standalone Paula HDMI averaging and LED filter test with Icarus Verilog.
+The AutoConfig test uses Icarus with all three board headers, RTG on and off,
+all Fast RAM settings and each I/O slot from `$E9` to `$EF`. It drives the
+chipset bus directly and checks that the former drive-sound window never
+selects RAM. The audio test uses GHDL to translate the production FIFO and
+Icarus to check HDMI mixing with controller audio disabled and enabled.
+Both tests omit unrelated peripherals.
+
+Run just the Paula HDMI averaging and LED filter test with Icarus Verilog.
 
 ```sh
 iverilog -g2005 -s paula_audio_filter_tb -o /tmp/minimig-paula-filter-test \

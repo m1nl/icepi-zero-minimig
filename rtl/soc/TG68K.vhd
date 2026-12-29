@@ -31,7 +31,6 @@ use work.board_config.all;
 entity TG68K is
 generic (
 		havertg : integer := 1;
-		haveaudio : integer := 1;
 		havec2p : integer := 1;
 		haveamigahost : integer := 1;
 		havecart : integer := 1;
@@ -106,10 +105,6 @@ port (
 	rtg_reg_wr   : out std_logic;
 	rtg_reg_d    : out std_logic_vector(15 downto 0);
 	rtg_reg_q    : in std_logic_vector(15 downto 0);
-	-- Audio interface
-	audio_buf    : in std_logic;
-	audio_ena    : out std_logic;
-	audio_int    : out std_logic;
 	-- Host interface
 	host_addr    : in std_logic_vector(7 downto 0);
 	host_req     : out std_logic;
@@ -181,7 +176,6 @@ signal sel_rtg          : std_logic;
 signal sel_rtg_d        : std_logic;
 signal sel_host         : std_logic;
 signal sel_host_d       : std_logic;
-signal sel_audio        : std_logic;
 signal sel_gayle_ide    : std_logic;
 
 signal rd_ram           : std_logic;
@@ -390,7 +384,6 @@ sel_kickram     <= '1' when sel_kick='1' and turbokick_d='1' else '0';
 sel_slow        <= '1' when cpuaddr(31 downto 21) = X"00" & "110" and cpuaddr(20 downto 19) /= "11" else '0'; -- $C00000 - $D7FFFF
 sel_slowram     <= '1' when sel_slow='1' and turboslow_d='1' else '0';
 sel_cart        <= '1' when (cpuaddr(31 downto 24)=X"00") and (cpuaddr(23 downto 20)="1010") and havecart=1 else '0'; -- $A00000 - $A7FFFF (actually matches up to $AFFFFF)
-sel_audio       <= '1' when (cpuaddr(31 downto 24)=X"00") and (cpuaddr(23 downto 18)="111011") and haveaudio=1 else '0'; -- $EC0000 - $EFFFFF
 --	sel_undecoded   <= '1' when sel_32='1' and (sel_z3ram and z3ram_ena)='0' and (sel_z3ram2 and z3ram2_ena)='0' and (sel_z3ram3 and z3ram3_ena)='0' else '0';
 sel_ram         <= '1' when (
 	(sel_z2ram='1' and z2ram_ena='1') or
@@ -399,8 +392,7 @@ sel_ram         <= '1' when (
 	(sel_z3ram3='1' and z3ram3_ena='1') or
 	sel_chipram='1' or
 	sel_slowram='1' or
-	sel_kickram='1' or
-	sel_audio='1') else '0';
+	sel_kickram='1') else '0';
 
 req_enable <= '1' when (overclock_d='1' and slower(2)='0') or slower(1)='0' else '0';
 

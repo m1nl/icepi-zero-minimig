@@ -597,10 +597,13 @@ void HandleUI(void)
         OsdWrite(1, s, menusub==0,0);
 		snprintf(s, 32, " Floppy disk turbo : %s",config.floppy.speed ? "on" : "off");
         OsdWrite(2, s, menusub==1,0);
-		snprintf(s, 32, " Floppy disk sounds : %s",config.drivesounds&DRIVESOUNDS_FLOPPY ? "on" : "off");
-        OsdWrite(3, s, menusub==2,!drivesounds_loaded());
-		if(!drivesounds_loaded())
+		if (drivesounds_loaded()) {
+			snprintf(s, 32, " Floppy disk sounds : %s",config.drivesounds&DRIVESOUNDS_FLOPPY ? "on" : "off");
+			OsdWrite(3, s, menusub==2,0);
+		} else {
+			OsdWrite(3, "", 0,0);
 			menumask&=0xb;
+		}
         OsdWrite(4, "", 0,0);
         OsdWrite(5, "", 0,0);
         OsdWrite(6, "", 0,0);
@@ -628,6 +631,7 @@ void HandleUI(void)
 		            menustate = MENU_FLOPPY1;
 					break;
 				case 2:
+					if (!drivesounds_loaded()) break;
 		            config.drivesounds^=DRIVESOUNDS_FLOPPY;
 					if(config.drivesounds&DRIVESOUNDS_FLOPPY)
 						drivesounds_enable(DRIVESOUNDS_FLOPPY);
@@ -1501,8 +1505,11 @@ void HandleUI(void)
 		parentstate = menustate;
 
 		menumask=0x41;	// b01000001 - On/off & exit enabled by default...
-		if(enable)
-			menumask|=hardfile_firstunit ? 0x0a : 0x2a;  // b00101010 - HD0 and HD1 type + sounds (for first page)
+		if(enable) {
+			menumask|=0x0a;
+			if (!hardfile_firstunit && drivesounds_loaded())
+				menumask|=0x20;
+		}
         strcpy(s, hardfile_firstunit ? "    IDE : (secondary) " : "    IDE : (primary) ");
         strcat(s, enable ? "on " : "off");
         OsdWrite(0, s, menusub == 0,0);
@@ -1558,13 +1565,13 @@ void HandleUI(void)
 			menumask|=0x10;	// Make hardfile selectable
         OsdWrite(4, s, enable ? (menusub == 4) : 0 ,enable==0);
 
-		if(hardfile_firstunit)
+		if(hardfile_firstunit || !drivesounds_loaded())
 			OsdWrite(5,"",0,0);
 		else
 		{
 			strcpy(s, " Sounds : ");
 			strcat(s, config.drivesounds&DRIVESOUNDS_HDD ? "on " : "off");
-			OsdWrite(5, s, menusub==5,t_enable_ide==0);
+			OsdWrite(5, s, menusub==5,!(menumask & 0x20));
 		}
         OsdWrite(6, "", 0,0);
         OsdWrite(7, STD_BACK, menusub == 6,0);
@@ -1603,7 +1610,7 @@ void HandleUI(void)
                     cd_menu_unit=hardfile_firstunit+1; cd_return_sub=menusub; menusub=0; menustate=MENU_CD1;
                 } else SelectFile("HDF", SCAN_DIR | SCAN_LFN, MENU_HARDFILE_SELECTED, MENU_SETTINGS_HARDFILE1);
             }
-            else if (menusub == 5)
+            else if (menusub == 5 && (menumask & 0x20))
             {
                 config.drivesounds^=DRIVESOUNDS_HDD;
 				if(config.drivesounds&DRIVESOUNDS_HDD)

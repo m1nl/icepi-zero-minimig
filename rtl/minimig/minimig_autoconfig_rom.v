@@ -19,6 +19,7 @@ localparam z3base3  = 'hc0;
 localparam ethbase  = 'h100;
 localparam sndbase  = 'h140;
 localparam ctrlbase = 'h180;
+localparam icepibase = 'h1c0;
 
 initial
 begin
@@ -26,9 +27,7 @@ begin
   for(j = 0; j < 2**9; j = j+1)
     ram[j] = 4'b1111;
 
-  // Use the upper two bits as an index
-  // so 00 is ZII RAM, 01 is ZIII RAM and 10 is ETH
-  // with a NULL board at 11 to terminate the chain.
+  // The upper three bits select a board. The sequencer masks page 7 at chain end.
 
   // Up to 8 meg of 24-bit Fast RAM
   ram[z2base+'h0] = 4'b1110;      // Zorro-II card, add mem, no ROM
@@ -118,6 +117,16 @@ begin
   ram[ctrlbase+'h12/2] = 4'b1100;
   ram[ctrlbase+'h14/2] = 4'b0110;
   ram[ctrlbase+'h16/2] = 4'b0110;
+
+  // IcePi Core, provisional manufacturer/product $139C/$31.
+  ram[icepibase+'h00/2] = 4'hc;  // Zorro II I/O, no ROM
+  ram[icepibase+'h02/2] = 4'h1;  // 64 KiB
+  ram[icepibase+'h04/2] = ~4'h3;
+  ram[icepibase+'h06/2] = ~4'h1;
+  ram[icepibase+'h10/2] = ~4'h1;
+  ram[icepibase+'h12/2] = ~4'h3;
+  ram[icepibase+'h14/2] = ~4'h9;
+  ram[icepibase+'h16/2] = ~4'hc;
 end
 
 always @ (posedge clk)

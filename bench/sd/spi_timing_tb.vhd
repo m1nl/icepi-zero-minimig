@@ -28,7 +28,7 @@ begin
  aux_spi_csn=>'1',aux_spi_clk=>'0',aux_spi_mosi=>'1',
  sd_di=>'1',sd_cs=>cs,sd_clk=>sclk,sd_do=>mosi,sd_dimm=>mosi,sd_ack=>'1',
  debugTxD=>open,debugRxD=>'1',scandoubler=>open,invertsync=>open,
- audio_ena=>open,audio_clear=>open,audio_buf=>'0',audio_amiga=>'0',vbl_int=>'0',interrupt=>open,
+ audio_ena=>open,audio_clear=>open,audio_buf=>'0',vbl_int=>'0',interrupt=>open,
  amiga_key=>open,amiga_key_stb=>open,keyboard_done=>'0',keyboard_unavailable=>'0',
  amiga_addr=>(others=>'0'),amiga_req=>'0',amiga_ack=>open,amiga_wr=>'0',amiga_d=>(others=>'0'),amiga_q=>open,
  rtc_q=>open,reconfig=>open,iecserial=>open,usb_dp=>usb_dp,usb_dn=>usb_dn,usb_connected=>open,
