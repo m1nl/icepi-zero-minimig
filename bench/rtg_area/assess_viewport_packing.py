@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assess packed viewport bounds in temporary RTL, without changing the MMIO ABI."""
+"""Assess legacy 16-line packed viewport bounds in temporary RTL, without changing the MMIO ABI."""
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -23,15 +23,15 @@ def packed(source, *, compact, dense):
     va, ra = (0x11a, 0x11c) if compact else (0x11c, 0x120)
     source = replace_once(source, "      11'h118: h_start <= reg_d[6:0];\n"
                           "      11'h11a: h_stop <= reg_d[6:0];\n"
-                          "      11'h11c: v_start <= reg_d[5:0];\n"
-                          "      11'h11e: v_stop <= reg_d[5:0];\n"
+                          "      11'h11c: viewport_top <= reg_d[9:0];\n"
+                          "      11'h11e: viewport_bottom <= reg_d[9:0];\n"
                           "      11'h120: source_bursts <= reg_d[7:0];", f"""      11'h118: begin
         h_start <= reg_d[6:0];
         h_stop <= reg_d[{hshift+6}:{hshift}];
       end
       11'h{va:03x}: begin
-        v_start <= reg_d[5:0];
-        v_stop <= reg_d[{vshift+5}:{vshift}];
+        viewport_top <= {{reg_d[5:0], 4'd0}};
+        viewport_bottom <= {{reg_d[{vshift+5}:{vshift}], 4'd0}};
       end
       11'h{ra:03x}: source_bursts <= reg_d[7:0];""")
     return source, hshift, vshift, va, ra
@@ -71,9 +71,9 @@ def main():
         access(11'h118,1,16'h{hvalue:04x});
         access(11'h{va:03x},1,16'h{vvalue:04x});
         access(11'h{ra:03x},1,120);
-        read_id(11'h118,16'h8321);
-        read_id(11'h{va:03x},16'h8321);read_id(11'h{ra:03x},16'h8321);
-        if(dut.h_start!==2 || dut.h_stop!==80 || dut.v_start!==1 || dut.v_stop!==45 || dut.source_bursts!==120)
+        read_id(11'h118,16'h4903);
+        read_id(11'h{va:03x},16'h4903);read_id(11'h{ra:03x},16'h4903);
+        if(dut.h_start!==2 || dut.h_stop!==80 || dut.viewport_top!==16 || dut.viewport_bottom!==720 || dut.source_bursts!==120)
             $fatal(1,"packed viewport extraction");
 """ + test[b:]
         testfile = target / 'rtg_register_tb.v'

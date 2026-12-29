@@ -46,9 +46,9 @@ RTG_DISPLAY_SWITCH = $10 ; bit0: RTG enable, write-only bit1: 720p
 RTG_SPLIT_ROW = $12    ; first secondary-framebuffer row, $7ff disables
 RTG_REPEAT = $14       ; [1:0] horizontal, [3:2] vertical, encoded factor-1
 RTG_STRIDE = $16       ; explicit source stride in 16-byte bursts
-RTG_VIEW_HSTART = $18  ; viewport bounds in 16 output pixels/lines
+RTG_VIEW_HSTART = $18  ; viewport bounds in 16 output pixels
 RTG_VIEW_HSTOP = $1a   ; stop is exclusive
-RTG_VIEW_VSTART = $1c
+RTG_VIEW_VSTART = $1c  ; vertical start / exclusive stop in output lines
 RTG_VIEW_VSTOP = $1e
 RTG_ROW_BURSTS = $20   ; visible source row length in 16-byte bursts
 
@@ -168,7 +168,7 @@ MinimigCard:
 	dc.b	'minimig.card',0,0
 	dc.b	'$VER: '
 IDString:
-	dc.b	'minimig.card 1.17 (11.12.2026)',0
+	dc.b	'minimig.card 1.18 (29.12.2026)',0
 	dc.b	0
 expansionLibName:
 	dc.b	'expansion.library',0
@@ -193,7 +193,7 @@ DataTable:
 	INITLONG	LN_NAME,MinimigCard
 	INITBYTE	LIB_FLAGS,LIBF_SUMUSED|LIBF_CHANGED
 	INITWORD	LIB_VERSION,1
-	INITWORD	LIB_REVISION,17
+	INITWORD	LIB_REVISION,18
 	INITLONG	LIB_IDSTRING,IDString
 	INITLONG	card_Name,CardName
 	dc.w		0,0
@@ -323,16 +323,9 @@ FindCard:
 	move.l	#$b80100,(gbi_RegisterBase,a2)
 
 	moveq	#0,d0
-	move.w	$b8010e,d1
-	and.w	#$fff0,d1
-	cmp.w	#$8320,d1   ; Is this the Chameleon/MiST RTG implementation?
-	beq	.compat
-	cmp.w	#$8321,d1
-	bne	.exit
-
-.compat
-	; Earlier Minimig hardware returns its ID for every unused register.
-	; Require the HDMI status register before using the new polling/IRQ path.
+	; IcePi requires single-line viewport bounds and both HDMI rasters.
+	cmpi.w  #$4903,$b8010e
+	bne     .exit
 	move.w  $b8010c,d1
 	and.w   #$fff0,d1
 	bne     .exit
@@ -684,19 +677,10 @@ SetGC:
 	mulu.w d0,d2
 	moveq #0,d3
 	move.w gmi_Height(a1),d3
-	; At 2x, eight source lines fill a complete 16-line viewport block.
-	cmpi.w #2,d0
-	bne.s .align16
-	andi.w #$fff8,d3
-	bra.s .aligned
-.align16:
-	andi.w #$fff0,d3
-.aligned:
 	mulu.w d0,d3
 	movea.l gbi_RegisterBase(a0),a1
 
-; Center to the nearest lower 16-pixel boundary. Any unmatched border block
-; stays at the right/bottom. Source cropping never changes the bitmap stride.
+; Center horizontally in 16-pixel steps and vertically in single lines.
 	move.w Raster_Width(a2),d4
 	sub.w d2,d4
 	lsr.w #5,d4
@@ -706,13 +690,11 @@ SetGC:
 	move.w d2,RTG_VIEW_HSTOP(a1)
 	move.w Raster_Height(a2),d4
 	sub.w d3,d4
-	lsr.w #5,d4
-	move.w d4,RTG_VIEW_VSTART(a1)
-	lsl.w #4,d4
+	lsr.w #1,d4
 	move.w d4,CardData_VOrigin(a0)
 	add.w d4,d3
 	move.w d3,CardData_VStop(a0)
-	lsr.w #4,d3
+	move.w d4,RTG_VIEW_VSTART(a1)
 	move.w d3,RTG_VIEW_VSTOP(a1)
 	bsr ProgramRowLength
 ; Seed the full bitmap pitch, including pixels cropped from the viewport.

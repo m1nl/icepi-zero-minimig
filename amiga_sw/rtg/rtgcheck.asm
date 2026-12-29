@@ -101,7 +101,7 @@ cardname: dc.b 'LIBS:Picasso96/minimig.card',0
 banner: dc.b 'Minimig RTG detection check (read-only)',10
 banner_end:
 report:
-    dc.b 'ID $B8010E: $%04lx (expected $8321)',10
+    dc.b 'IcePi ID $B8010E: $%04lx (expected $4903)',10
     dc.b 'Status $B8010C: $%04lx (upper 12 bits must be zero)',10
     dc.b 'Available 24-bit Fast RAM: %ld bytes',10
     dc.b 'Installed .card opened: %ld (1=yes, 0=no)',10

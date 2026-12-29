@@ -39,13 +39,15 @@ TESTS = {
     'repeat': ('rtg_repeat_tb', RTG),
     'repeat720': ('rtg_repeat_tb', RTG),
     'viewport': ('rtg_viewport_tb', RTG),
+    'svga': ('rtg_viewport_tb', RTG),
+    'svga720': ('rtg_viewport_tb', RTG),
     'priority': ('rtg_priority_stress_tb', RTG),
     'serializer': ('serializer_lattice_tb', ['rtl/hdmi/serializer.sv']),
     'clocks': ('video_clock_control_tb', ['rtl/hdmi/video_clock_control.v']),
 }
 QUICK = ('fifo', 'registers', 'vblank', 'audio', 'audio_counter', 'avi_checksum', 'osd', 'reset', 'config', 'top_config', 'video')
 TESTS['contention_queue'] = TESTS['contention']
-LONG = ('config', 'reset', 'video', 'repeat', 'repeat720', 'viewport', 'priority', 'contention', 'contention_queue', 'addresses', 'integrated', 'audio_stream')
+LONG = ('config', 'reset', 'video', 'repeat', 'repeat720', 'viewport', 'svga', 'svga720', 'priority', 'contention', 'contention_queue', 'addresses', 'integrated', 'audio_stream')
 
 
 def main():
@@ -66,6 +68,12 @@ def main():
             simulator = args.sim
             if simulator == 'auto':
                 simulator = 'verilator' if name in LONG else 'iverilog'
+            params = {
+                'repeat720': ('W=1280', 'HT=1650'),
+                'svga': ('SVGA=1',),
+                'svga720': ('SVGA=1', 'W=1280', 'HT=1650'),
+                'contention_queue': ('CPU_WRITE_QUEUE=1',),
+            }.get(name, ())
             print(name + ':', flush=True)
             if simulator == 'verilator':
                 if name in ('serializer', 'clocks'):
@@ -74,10 +82,7 @@ def main():
                 command = ['verilator', '--binary', '--timing', '-Wno-fatal', '-DSOC_SIM',
                            '--output-split', '0', '--output-split-cfuncs', '0',
                            '--top-module', top, '--Mdir', str(build), str(source), *sources]
-                if name == 'repeat720':
-                    command += ['-GW=1280', '-GHT=1650']
-                if name == 'contention_queue':
-                    command += ['-GCPU_WRITE_QUEUE=1']
+                command += ['-G' + p for p in params]
                 env = dict(os.environ, CCACHE_DISABLE='1')
                 with (Path(folder) / (name + '.log')).open('w+') as log:
                     result = subprocess.run(command, cwd=ROOT, env=env,
@@ -90,10 +95,7 @@ def main():
                 continue
             command = ['iverilog', '-g2012', '-DSOC_SIM', '-s', top,
                        '-o', str(Path(folder) / name)]
-            if name == 'repeat720':
-                command += ['-P' + top + '.W=1280', '-P' + top + '.HT=1650']
-            if name == 'contention_queue':
-                command += ['-P' + top + '.CPU_WRITE_QUEUE=1']
+            command += ['-P' + top + '.' + p for p in params]
             if name == 'top_config':
                 command += ['-i', '-I', 'fpga/icepi-zero', '-I', 'rtl/soc']
             if name in ('serializer', 'clocks'):

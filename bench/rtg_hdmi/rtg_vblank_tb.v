@@ -66,7 +66,7 @@ module rtg_vblank_tb;
     endtask
     initial begin
         #200;reset_n=1;repeat(6) @(negedge sys);
-        status(0);access(11'h10e,0,0);if(q!==16'h8321) $fatal(1,"ID changed");
+        status(0);access(11'h10e,0,0);if(q!==16'h4903) $fatal(1,"ID changed");
         // Reproduce P96 startup: IRQ enabled before requesting RTG display.
         video_reset=0;repeat(6) @(negedge sys);
         access(11'h10c,1,3);status(4);

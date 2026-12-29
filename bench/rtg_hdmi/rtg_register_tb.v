@@ -29,7 +29,7 @@ module rtg_register_tb;
     endtask
     task read_id;
         input [10:0] a;input [15:0] expected;
-        begin access(a,0,0);if(q!==expected) $fatal(1,"bad legacy read %h: %h",a,q);end
+        begin access(a,0,0);if(q!==expected) $fatal(1,"bad ID read %h: %h",a,q);end
     endtask
     initial begin
         #12;reset_n=1;
@@ -37,13 +37,13 @@ module rtg_register_tb;
         if(q!==0 || dut.rtg_enable!==0 || rtg_mode!==0)
             $fatal(1,"reset must select native video and 1024x768 RTG framing");
         access(11'h112,0,0);
-        if(q!==16'h8321 || dut.split_line!==11'h7ff) $fatal(1,"reset must disable screen splitting");
+        if(q!==16'h4903 || dut.split_line!==11'h7ff) $fatal(1,"reset must disable screen splitting");
         access(11'h114,0,0);
-        if(q!==16'h8321 || dut.prescale!==0) $fatal(1,"reset must select 1x repetition");
+        if(q!==16'h4903 || dut.prescale!==0) $fatal(1,"reset must select 1x repetition");
         access(11'h116,0,0);
-        if(q!==16'h8321 || dut.stride!==0) $fatal(1,"reset must clear explicit stride");
+        if(q!==16'h4903 || dut.stride!==0) $fatal(1,"reset must clear explicit stride");
         access(11'h122,1,16'h0001);
-        read_id(11'h122,16'h8321);
+        read_id(11'h122,16'h4903);
         if(rtg_mode!==0 || dut.rtg_enable!==0) $fatal(1,"old raster address affected display control");
         // MMIO works while the selected pixel clock remains native/reset.
         access(11'h110,1,16'hfffc);
@@ -58,13 +58,13 @@ module rtg_register_tb;
         if(rtg_mode!==0 || dut.rtg_enable!==1) $fatal(1,"1024x768 selection while enabled");
         access(11'h112,1,16'd384);
         access(11'h112,0,0);
-        if(q!==16'h8321 || dut.split_line!==384) $fatal(1,"RTG split row write-only control");
+        if(q!==16'h4903 || dut.split_line!==384) $fatal(1,"RTG split row write-only control");
         access(11'h114,1,16'hfff9);
         access(11'h114,0,0);
-        if(q!==16'h8321 || dut.prescale!==9) $fatal(1,"RTG repetition write-only control");
+        if(q!==16'h4903 || dut.prescale!==9) $fatal(1,"RTG repetition write-only control");
         access(11'h116,1,16'hf080);
         access(11'h116,0,0);
-        if(q!==16'h8321 || dut.stride!==128) $fatal(1,"RTG stride write-only control");
+        if(q!==16'h4903 || dut.stride!==128) $fatal(1,"RTG stride write-only control");
         access(11'h110,1,16'hfffe);
         if(dut.rtg_enable!==0 || rtg_mode!==1) $fatal(1,"display selection affected the raster");
         // $B80100 primary base, $B80104 format, $B80108 secondary base.
@@ -76,18 +76,22 @@ module rtg_register_tb;
         if(!dut.rtg_clut || dut.rtg_16bit) $fatal(1,"format decode");
         access(11'h108,1,16'h0234);access(11'h10a,1,16'h5670);
         if({dut.rtg_base2,4'd0}!==26'h2345670) $fatal(1,"secondary address decode");
-        // Write-only controls must not alias the bases; reads return the legacy ID.
+        // Write-only controls must not alias the bases; reads return the IcePi ID.
         access(11'h118,1,2);access(11'h11a,1,62);
-        access(11'h11c,1,1);access(11'h11e,1,45);
+        access(11'h11c,1,16);access(11'h11e,1,720);
         access(11'h120,1,120);
-        read_id(11'h118,16'h8321);read_id(11'h11a,16'h8321);
-        read_id(11'h11c,16'h8321);read_id(11'h11e,16'h8321);read_id(11'h120,16'h8321);
-        if(dut.h_start!==2 || dut.h_stop!==62 || dut.v_start!==1 ||
-           dut.v_stop!==45 || dut.source_bursts!==120)
+        read_id(11'h118,16'h4903);read_id(11'h11a,16'h4903);
+        read_id(11'h11c,16'h4903);read_id(11'h11e,16'h4903);read_id(11'h120,16'h4903);
+        if(dut.h_start!==2 || dut.h_stop!==62 || dut.viewport_top!==16 ||
+           dut.viewport_bottom!==720 || dut.source_bursts!==120)
             $fatal(1,"viewport/source length writes");
+        // Centering 600 rows on 768 needs start 84, exclusive stop 684.
+        access(11'h11c,1,84);access(11'h11e,1,684);
+        if(dut.viewport_top!==84 || dut.viewport_bottom!==684)
+            $fatal(1,"fine vertical bounds");
         if({dut.rtg_base,4'd0}!==26'h1234560 || dut.base_high!==10'h123)
             $fatal(1,"source fetch length aliased primary base");
-        access(11'h114,1,11);read_id(11'h114,16'h8321);
+        access(11'h114,1,11);read_id(11'h114,16'h4903);
         if(dut.prescale!==11) $fatal(1,"4x/3x repetition write"); // 4x horizontal, 3x vertical
         // Held writes must not be replayed, even if bus data changes after ACK.
         @(negedge clk);addr=11'h102;wr=1;d=16'h7890;req=1;
@@ -98,9 +102,9 @@ module rtg_register_tb;
         // $B80400 starts the two-word palette entries.
         access(11'h414,1,16'h00ab);access(11'h416,1,16'hcdef);
         if(dut.clut[5]!==24'habcdef) $fatal(1,"palette address/colour decode");
-        read_id(11'h10e,16'h8321);read_id(11'h1fe,16'h8321);
-        read_id(11'h100,16'h8321);read_id(11'h102,16'h8321);
-        read_id(11'h700,16'h8321);read_id(11'h702,16'h8321);
+        read_id(11'h10e,16'h4903);read_id(11'h1fe,16'h4903);
+        read_id(11'h100,16'h4903);read_id(11'h102,16'h4903);
+        read_id(11'h700,16'h4903);read_id(11'h702,16'h4903);
         // C2P ID and conversion registers remain in Akiko; $B802xx is not an RTG register window.
         @(negedge clk);addr=11'h000;wr=0;req=1;
         @(posedge clk);#1;if(ack) $fatal(1,"C2P ID incorrectly claimed by RTG");
@@ -112,7 +116,7 @@ module rtg_register_tb;
         access(11'h110,1,3);
         @(negedge clk);reset_n=0;
         @(posedge clk);#1;
-        if(dut.rtg_enable!==0 || rtg_mode!==0 || dut.split_line!==11'h7ff) $fatal(1,"reset must restore native defaults");
+        if(dut.viewport_top!==0 || dut.viewport_bottom!==0 || dut.rtg_enable!==0 || rtg_mode!==0 || dut.split_line!==11'h7ff) $fatal(1,"reset must restore native defaults");
         $display("PASS: compact RTG display/raster/split/repeat/stride/viewport registers, ID, held transactions and C2P isolation");$finish;
     end
 endmodule

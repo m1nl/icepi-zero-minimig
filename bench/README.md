@@ -39,7 +39,7 @@ python3 bench/rtg_hdmi/run.py reset config top_config
 python3 bench/rtg_hdmi/run.py audio_counter
 python3 bench/rtg_hdmi/run.py audio_stream
 python3 bench/rtg_hdmi/run.py avi_checksum
-python3 bench/rtg_hdmi/run.py repeat repeat720 priority viewport
+python3 bench/rtg_hdmi/run.py repeat repeat720 priority viewport svga svga720
 python3 bench/rtg_hdmi/run.py contention addresses integrated
 python3 bench/rtg_area/check_config_paths.py
 python3 bench/cpu_cache_fsm/run.py
@@ -53,7 +53,8 @@ The default RTG runner checks FIFO reset, register transactions, RTG/native
 interrupt isolation, audio CDC, OSD, HDMI reset/events and native-width RTG pixels. The repetition and priority tests exercise all twelve repeat
 combinations and all three pixel formats. The viewport test covers minimum
 320x192 source viewports, black borders, single-line split sections and exact FIFO
-consumption. `repeat720` repeats the pixel checks at 1280-wide/74.25 MHz.
+consumption. `svga` and `svga720` check all 600 rows of 800x600, black borders
+and DMA bounds on the two HDMI rasters at 66 MHz. `repeat720` repeats the pixel checks at 1280-wide/74.25 MHz.
 The CPU/driver tests additionally
 require GHDL and installed vasm. The CPU MMIO runner also includes sixteen
 Doom-style Akiko/cache regressions covering peripheral ACKs during cache-fill

@@ -144,7 +144,7 @@ module rtg_priority_stress_tb;
             write_reg(4,m==2?16'h8000:0);write_reg(6,m==1?0:1);
             border=((W-source_w*hx)/32)*16;
             write_reg(24,border/16);write_reg(26,(border+source_w*hx)/16);
-            write_reg(28,0);write_reg(30,H/16);
+            write_reg(28,0);write_reg(30,H);
             write_reg(32,source_w*(m==2?1:2)/16);
             write_reg(18,sp==H?11'h7ff:sp);
             // Let changed settings be prepared at the next blank; then wait for its origin.

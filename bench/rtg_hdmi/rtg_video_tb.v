@@ -115,7 +115,7 @@ module rtg_video_tb;
             checking=0; mode=m;split=sp;
             write_reg(4,m==2?16'h8000:0);write_reg(6,m==1?0:1);
             write_reg(24,0);write_reg(26,W/16);
-            write_reg(28,0);write_reg(30,H/16);
+            write_reg(28,0);write_reg(30,H);
             write_reg(32,W*(m==2?1:2)/16);
             write_reg(11'h116,W*(m==2?1:2)/16);
             write_reg(18,sp==H?11'h7ff:sp);

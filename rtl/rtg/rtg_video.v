@@ -110,7 +110,7 @@ wire reg_write  = reg_access && reg_wr;
 
 // $B8010c: read bit0 blank, bit1 IRQ pending, bit2 IRQ enabled,
 // bit3 scan clock active. Write bit0 enable, bit1 acknowledge (W1C).
-// $B8010e retains the legacy ID; control registers continue at $B80110.
+// $B8010e returns the IcePi ID $4903; control registers continue at $B80110.
 wire irq_write = reg_write && reg_addr == 11'h10c;
 
 // $B80110: bit0 requests RTG instead of native video (read/write).
@@ -119,7 +119,7 @@ wire irq_write = reg_write && reg_addr == 11'h10c;
 // $B80114: [1:0] horizontal, [3:2] vertical repetition, encoded factor minus one.
 // $B80116: explicit source stride in 16-byte bursts.
 // $B80118/$1a: horizontal start/stop in 16-pixel units (stop exclusive).
-// $B8011c/$1e: vertical start/stop in 16-line units (stop exclusive).
+// $B8011c/$1e: vertical start/exclusive stop in individual output lines.
 // $B80120: visible source row length in 16-byte bursts, supplied by driver.
 // Horizontal repeat encodings 0..3 mean 1x..4x; vertical uses only 0..2.
 // The driver supplies valid bounds and row lengths; no geometry clamps here.
@@ -129,7 +129,7 @@ reg [10:0] split_line;
 reg  [3:0] prescale;
 reg [11:0] stride;
 reg [6:0] h_start, h_stop;
-reg [5:0] v_start, v_stop;
+reg [9:0] viewport_top, viewport_bottom;
 reg [7:0] source_bursts;
 
 wire reg_resetn = resetn_sys && cpu_resetn;
@@ -143,8 +143,8 @@ always @(posedge clk_sys or negedge reg_resetn) begin
     stride <= 0;
     h_start <= 0;
     h_stop <= 0;
-    v_start <= 0;
-    v_stop <= 0;
+    viewport_top <= 0;
+    viewport_bottom <= 0;
     source_bursts <= 0;
 
   end else if (reg_write) begin
@@ -155,8 +155,8 @@ always @(posedge clk_sys or negedge reg_resetn) begin
       11'h116: stride <= reg_d[11:0];
       11'h118: h_start <= reg_d[6:0];
       11'h11a: h_stop <= reg_d[6:0];
-      11'h11c: v_start <= reg_d[5:0];
-      11'h11e: v_stop <= reg_d[5:0];
+      11'h11c: viewport_top <= reg_d[9:0];
+      11'h11e: viewport_bottom <= reg_d[9:0];
       11'h120: source_bursts <= reg_d[7:0];
       default: ;
     endcase
@@ -193,11 +193,11 @@ end
 always @(posedge clk_sys) begin
   // We can set req_q regardless if we're writing or reading as
   // reading register does not clear any flag here
-  // Configuration is write-only; retain status, ID and display readback.
+  // Configuration is write-only; unused addresses return the IcePi ID.
   case (reg_addr)
     11'h10c: reg_q <= {12'd0, ena_sys, irq_enabled, irq_pending, in_vblank};
     11'h110: reg_q <= {15'd0, rtg_enable};
-    default: reg_q <= 16'h8321;
+    default: reg_q <= 16'h4903;
   endcase
 end
 
@@ -267,14 +267,11 @@ reg [9:0] config_sys_split;
 reg [1:0] config_sys_repeat;
 reg [1:0] vrepeat;
 
-// Coarse bounds eliminate the low four bits from viewport comparisons.
+// Horizontal bounds are still in 16-pixel blocks.
 // Boundary-minus-one is prepared here, never on the FIFO read-enable path.
 reg [6:0] config_sys_h_start_last, config_sys_h_stop_last;
 reg config_sys_h_zero;
-reg [5:0] config_sys_v_start, config_sys_v_stop;
-
-wire [9:0] viewport_top = {v_start, 4'd0};
-wire [9:0] viewport_bottom = {v_stop, 4'd0};
+reg [9:0] config_sys_v_start, config_sys_v_stop;
 
 reg  [7:0] row_bursts;
 reg [25:4] row_base_top;
@@ -546,8 +543,8 @@ always @(posedge clk_sys or negedge resetn_sys) begin
           config_sys_h_start_last <= h_start - 1'b1;
           config_sys_h_stop_last <= h_stop - 1'b1;
           config_sys_h_zero <= h_start == 0;
-          config_sys_v_start <= v_start;
-          config_sys_v_stop <= v_stop;
+          config_sys_v_start <= viewport_top;
+          config_sys_v_stop <= viewport_bottom;
           config_sys_repeat <= prescale[1:0];
           vrepeat <= prescale[3:2];
 
@@ -660,8 +657,8 @@ wire [6:0] h_stop_last_vid = config_sys_h_stop_last;
 
 wire h_zero_vid = config_sys_h_zero;
 
-wire [5:0] v_start_vid = config_sys_v_start;
-wire [5:0] v_stop_vid = config_sys_v_stop;
+wire [9:0] v_start_vid = config_sys_v_start;
+wire [9:0] v_stop_vid = config_sys_v_stop;
 
 reg horizontal_window, vertical_window;
 
@@ -800,10 +797,8 @@ always @(posedge clk_rtg or negedge resetn_rtg) begin
       if (line_prepare) begin
         scan_row <= next_scan_row;
         if (next_scan_row == config_sys_split) scan_bottom <= 1;
-        if (next_scan_row[3:0] == 0) begin
-          if (next_scan_row[9:4] == v_start_vid) vertical_window <= 1;
-          if (next_scan_row[9:4] == v_stop_vid) vertical_window <= 0;
-        end
+        if (next_scan_row == v_start_vid) vertical_window <= 1;
+        if (next_scan_row == v_stop_vid) vertical_window <= 0;
       end
       if (frame_request) begin
         scan_row <= 0;

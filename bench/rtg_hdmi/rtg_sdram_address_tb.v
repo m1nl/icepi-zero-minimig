@@ -194,7 +194,7 @@ module rtg_sdram_address_tb #(
         write_reg(11'h100,16'h0080);write_reg(11'h102,0);
         write_reg(11'h104,INDEXED?16'h8000:0);write_reg(11'h106,1);
         write_reg(11'h118,0);write_reg(11'h11a,SOURCE_WIDTH*(REPEAT_CODE%4+1)/16);
-        write_reg(11'h11c,0);write_reg(11'h11e,48);
+        write_reg(11'h11c,0);write_reg(11'h11e,768);
         write_reg(11'h120,SOURCE_WIDTH*(INDEXED?1:2)/16);
         write_reg(11'h116,SOURCE_WIDTH*(INDEXED?1:2)/16);
         write_reg(OLD_MAP?11'h116:11'h114,REPEAT_CODE);

@@ -51,7 +51,6 @@ def main():
         valid = 16 <= w <= width and 16 <= h <= height
         factor = min(3, width // w, height // h) if valid else 1
         sw = w & ~15
-        sh = h & (~7 if factor == 2 else ~15)
         encoding = 5 * (factor - 1) if valid else 65535
         index = factor - 1
         ht = (physical_ht + factor - 1)//factor
@@ -59,7 +58,7 @@ def main():
         canvas_w = width // factor
         canvas_h = height // factor
         left = (width - sw*factor)//32 if valid else 0
-        top = (height - sh*factor)//32 if valid else 0
+        top = (height - h*factor)//2 if valid else 0
         logical_w, logical_h = (w, h) if valid else (width, height)
         hs = (hporch + factor - 1)//factor + canvas_w - logical_w
         vs = (vporch + factor - 1)//factor + canvas_h - logical_h
@@ -69,7 +68,7 @@ def main():
                        f'    dc.l {clock}\n'
                        f'    dc.w {ht},{vt},{ht-logical_w},{vt-logical_h},{hs},{vs}\n'
                        f'    dc.w {hsync//factor},{(vsync+factor-1)//factor}\n'
-                       f'    dc.w {left},{left+sw*factor//16},{top},{top+sh*factor//16},{sw}\n'
+                       f'    dc.w {left},{left+sw*factor//16},{top},{top+h*factor if valid else 0},{sw}\n'
                        f'    dc.w {2 if wide else 0}\n')
     rom = '''    machine 68020
     include libraries/Picasso96.i
@@ -247,6 +246,24 @@ format_loop:
     move.w 34(a3),d0
     cmp.w $b8011e,d0
     bne fail
+    ; Split position uses the exact origin, even between 16-line boundaries.
+    cmpi.w #800,(a3)
+    bne .checked_split
+    move.w #599,d0
+    bsr SetSplitPosition
+    move.w #683,d0
+    tst.w 38(a3)
+    beq .check_last
+    move.w #659,d0
+.check_last:
+    cmp.w $b80112,d0
+    bne fail
+    move.w #600,d0
+    bsr SetSplitPosition
+    cmpi.w #$7ff,$b80112
+    bne fail
+    clr.w gbi_YSplit(a0)
+.checked_split:
     move.l d7,-(sp)
     moveq #RGBFB_CLUT,d7
     bsr SetDAC

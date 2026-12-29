@@ -19,9 +19,9 @@ Run from the repository root:
 The build produces one minimig.card driver for both HDMI rasters, its
 minimig.card.lst listing, the rtgcheck diagnostic and minimig-rtg.adf.
 
-Driver 1.17 uses one HDMI profile for every Picasso96 mode. The default is
+Driver 1.18 uses one HDMI profile for every Picasso96 mode. The default is
 1024x768. Add RTG720P to the Minimig monitor icon's tooltypes for 1280x720.
-The wide profile requires a core with the raster selector at $B80110 bit 1.
+Both profiles require the IcePi core reporting $4903 at $B8010E.
 With 1650x750 totals it runs at 53.33 Hz on the 66 MHz cores and 43.64 Hz
 on the 54 MHz FleaFPGA Ohm. Picasso96 timing values assume 66 MHz.
 
@@ -33,11 +33,12 @@ size is selected for CLUT, RGB565 and RGB555. Limits before cropping are
   Default       1024x768   512x384   341x256
   RTG720P       1280x720   640x360   426x240
 
-The driver trims the right edge to a multiple of 16 source pixels and the
-bottom to a multiple of 16 lines (8 at 2x). It preserves the bitmap stride
-and centers the visible area in 16-output-pixel steps. Any unmatched border
-block goes on the right or bottom. 320x240 uses 3x3 in both profiles.
-640x360 fills the wide profile at 2x2. 800x600 displays 800x592 at 1x1.
+Choose widths divisible by 16 to keep the whole right edge. The driver
+trims partial 16-pixel blocks while preserving the original bitmap stride.
+It centers the image horizontally in 16-pixel steps and vertically to the
+nearest line. Every source line is visible. 320x240 uses 3x3 in both profiles.
+640x360 fills the wide profile at 2x2. 800x600 uses 1x1 with 84 lines above
+and below on 1024x768, or 60 on 1280x720.
 Out-of-range modes disable RTG and retain defined editor clock values.
 
 SetGC initializes the full aligned pitch. SetPanning may update it for a
@@ -47,7 +48,7 @@ Only status ($0c), ID ($0e) and display enable ($10 bit 0) have readback.
 Viewport registers, relative to $B80100:
 
   $18 / $1a: horizontal start / exclusive stop, in 16 output pixels
-  $1c / $1e: vertical start / exclusive stop, in 16 output lines
+  $1c / $1e: vertical start / exclusive stop, in individual output lines
   $20: visible source row length, in 16-byte bursts
 
 $10 bit 0 controls RTG enable. Write-only bit 1 selects 1280x720. The driver
@@ -58,7 +59,8 @@ $12 remains the absolute output split row ($7ff disables). SetSplitPosition
 scales the source split and adds the viewport origin; sub-16-line splits
 are enabled when both sections can prefill their FIFOs. Settings are snapshotted for the next prepared frame.
 The driver validates geometry; hardware follows the programmed values.
-Older drivers do not initialize the viewport and are incompatible.
+Install this driver and the $4903 core together. Earlier drivers program
+vertical bounds in different units.
 
 Serial debug logging is disabled by default. To include it in the driver:
 
@@ -161,6 +163,8 @@ remains unavailable in RTG mode, however.)
 
 Version history (older sizing rules are historical)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+V1.18 requires the IcePi $4903 interface and shows every row of 800x600.
 
 V1.17 fixes the monitor profile at startup and scales both axes equally.
 

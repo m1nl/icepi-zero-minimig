@@ -4,7 +4,11 @@ module rtg_viewport_tb;
     parameter LOW_PRIORITY_STALL=0;
     // Driver geometries are independent of the RTL's source-width formula.
     localparam TRIPLE_SOURCE_WIDTH = (W/48)*16;
-    localparam H=608,VT=624;
+    parameter SVGA=0;
+    localparam H = SVGA ? (W==1280 ? 720 : 768) : 608;
+    localparam VT = SVGA ? (W==1280 ? 750 : 806) : 624;
+    localparam SOURCE_W = SVGA ? 800 : 320;
+    localparam SOURCE_H = SVGA ? 600 : 192;
     reg sys=0,vid=0;
     always #4.375 sys=~sys;
     always #7.575757 vid=~vid;
@@ -104,10 +108,13 @@ module rtg_viewport_tb;
     reg [15:0] expected_word;
     reg [7:0] expected_idx;
     reg [23:0] expected_rgb;
+    always @(negedge sys)
+        if (SVGA && checking && req && addr >= 26'h10000 + SOURCE_H*row_bytes)
+            $fatal(1,"fetch past final SVGA row at %h",addr);
     // RGB sampled before the edge must correspond to this HDMI coordinate.
     always @(posedge vid) if(checking && !video_reset) begin
         if(cx<W && cy<H) begin
-            source_w=320;
+            source_w=SOURCE_W;
             border=((W-source_w*horizontal)/32)*16;
             source_x=(cx-border)/horizontal;
             source_y=(cy<split ? cy-viewport_top : cy-split)/vertical;
@@ -130,15 +137,16 @@ module rtg_viewport_tb;
         begin
             checking=0; mode=m;split=sp;
             horizontal=hx;vertical=vy;
-            source_w=320;
-            viewport_bottom=viewport_top+192*vy;
+            source_w=SOURCE_W;
+            viewport_bottom=viewport_top+SOURCE_H*vy;
             row_bytes=source_w*(m==2?1:2)+padding;
             write_reg(11'h114,(hx-1)|((vy-1)<<2));
             write_reg(11'h116,row_bytes/16);
             write_reg(4,m==2?16'h8000:0);write_reg(6,m==1?0:1);
             border=((W-source_w*horizontal)/32)*16;
             write_reg(24,border/16);write_reg(26,(border+source_w*hx)/16);
-            write_reg(28,viewport_top/16);write_reg(30,viewport_bottom/16);
+            write_reg(28,viewport_top);
+            write_reg(30,viewport_bottom);
             write_reg(32,source_w*(m==2?1:2)/16);
             write_reg(18,sp==H?11'h7ff:sp);
             // Let changed settings be prepared at the next blank; then wait for its origin.
@@ -148,7 +156,7 @@ module rtg_viewport_tb;
             wait(vb);@(negedge vid);wait(sof);
             checking=1;checks=0;pops=0;
             @(negedge vid);wait(vb);@(negedge vid);checking=0;
-            if(pops!=320*(viewport_bottom-viewport_top)/(m==2?2:1))
+            if(pops!=SOURCE_W*(viewport_bottom-viewport_top)/(m==2?2:1))
                 $fatal(1,"FIFO consumption outside viewport or wrong repeat: %0d",pops);
             if(checks!=W*H) $fatal(1,"wrong frame length: %0d",checks);
         end
@@ -162,13 +170,20 @@ module rtg_viewport_tb;
             write_reg(11'h400+i*4,i);write_reg(11'h402+i*4,{i[7:0]^8'h55,~i[7:0]});
         end
         @(negedge vid);ena=1;video_reset=0;
+        if (SVGA) begin
+            viewport_top=(H-600)/2;
+            for(fmt=0;fmt<3;fmt=fmt+1)
+                check_frame(fmt,H,1,1,0);
+            $display("PASS: centered 800x600 on %0dx%0d, all formats, exact FIFO consumption",W,H);
+            $finish;
+        end
         hx=3; // Maximal repetition for the minimum 320-wide source at 1024.
         for(vy=1;vy<=3;vy=vy+1)
             for(fmt=0;fmt<3;fmt=fmt+1) begin
                 if(vy==3 || fmt==2) begin
                     check_frame(fmt,H,hx,vy,0);
                     check_frame(fmt,viewport_top+1,hx,vy,16);
-                    check_frame(fmt,viewport_top+192*vy-1,hx,vy,0);
+                    check_frame(fmt,viewport_top+SOURCE_H*vy-1,hx,vy,0);
                 end
             end
         check_frame(0,H,3,1,0);
@@ -176,7 +191,7 @@ module rtg_viewport_tb;
         wait(sof);
         checking=1;checks=0;
         write_reg(24,3);write_reg(26,63);
-        write_reg(28,0);write_reg(30,12);
+        write_reg(28,0);write_reg(30,192);
         @(negedge vid);wait(vb);@(negedge vid);checking=0;
         // Restore a different geometry for the next preparation and verify it.
         check_frame(2,H,3,3,16);

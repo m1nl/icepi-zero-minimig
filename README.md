@@ -32,7 +32,7 @@ This minimig variant has been upgraded with [AGA chipset](http://en.wikipedia.or
 
 RTG uses a framebuffer in Fast RAM. On IcePi Zero, IcePi Zero XL, Flea E5 and FleaFPGA Ohm, one HDMI profile applies to all Picasso96 modes. Both rasters share the board's RTG pixel clock. Native Amiga video is selected at boot until Picasso96 enables RTG.
 
-The default is **1024×768**. Add the **`RTG720P`** tooltype to the Minimig monitor icon for **1280×720**. Older fixed 1024×768 cores use the default.
+The default is **1024×768**. Add the **`RTG720P`** tooltype to the Minimig monitor icon for **1280×720**. Install driver 1.18 together with the updated core reporting `$4903` at `$B8010E`.
 
 Use an FPGA build with RTG support, the matching `minimig.card` driver, a 68020 CPU configuration and enough Fast RAM for both RTG and AmigaOS. The driver reserves 4 MiB by default, reducing its reservation if allocation fails. The optional `VIDEOMEMORY` monitor tooltype can request a different amount.
 
@@ -70,7 +70,7 @@ Run the driver callbacks on the simulated TG68K/RTG core with
 
 ### Choose an HDMI profile
 
-Driver 1.17 reads the monitor tooltypes at startup. The profile determines the HDMI signal for **every** RTG mode, including games and Workbench. Pick a profile your display accepts at the refresh rate shown for your board.
+Driver 1.18 reads the monitor tooltypes at startup. The profile determines the HDMI signal for **every** RTG mode, including games and Workbench. Pick a profile your display accepts at the refresh rate shown for your board.
 
 | HDMI profile | Monitor tooltypes, one per line | IcePi Zero, XL and Flea E5 | FleaFPGA Ohm | Full-screen source sizes |
 | --- | --- | --- | --- | --- |
@@ -102,19 +102,19 @@ The driver accepts sizes from 16×16 up to the selected profile's width and heig
 
 | Source in Picasso96Mode | Default 1024×768 | With `RTG720P` 1280×720 |
 | --- | --- | --- |
-| 320×200 | 3× → 960×576 | 3× → 960×576 |
+| 320×200 | 3× → 960×600 | 3× → 960×600 |
 | 320×240 | 3× → 960×720 | 3× → 960×720 |
 | 320×256 | 3× → 960×768 | 2× → 640×512 |
 | 512×384 | 2× → **1024×768** | 1× → 512×384 |
-| 640×360 | 1× → 640×352 | 2× → **1280×720** |
+| 640×360 | 1× → 640×360 | 2× → **1280×720** |
 | 640×480 | 1× → 640×480 | 1× → 640×480 |
-| 800×600 | 1× → 800×592 | 1× → 800×592 |
+| 800×600 | 1× → 800×600 | 1× → 800×600 |
 | 1024×768 | 1× → **1024×768** | Too tall |
 | 1280×720 | Too wide | 1× → **1280×720** |
 
-**To keep the entire desktop visible**, choose a width divisible by 16 and a height divisible by 16 (8 is sufficient at 2×). After selecting the repeat factor, the driver trims any partial block from the right and bottom while preserving the full bitmap stride. For example, choose 800×592 to see every line of an 800-pixel-wide desktop.
+**Choose a width divisible by 16** to keep the entire desktop visible. The driver trims partial 16-pixel blocks from the right edge while preserving the bitmap stride. All source lines are visible.
 
-The driver centers the image in 16-pixel steps. For 640×480, the default profile leaves 192 pixels on each side and 144 lines above and below. The 720p profile leaves 320 pixels on each side, 112 lines above and 128 below. The extra block goes on the right or bottom whenever the borders cannot be equal.
+The driver centers the image horizontally in 16-pixel steps and vertically in single lines. For 800×600 the default profile leaves 112 pixels on each side and 84 lines above and below. The 720p profile leaves 240 pixels on each side and 60 lines above and below.
 
 ### RTG limitations and fallback modes
 
