@@ -19,8 +19,8 @@ slack still present.
 | [RTG video](rtl/rtg/rtg_video.v) | Test bit 5 of the saturating 32-cycle drain counter. Allow 2X on selected owner and opposite-bank paths into the address registers. Keep same-bank row updates at 1X. |
 | [FleaOhm audio](fpga/fleaohm/fleaohm.lpf) | Allow 2X from PWM `muxtoggle` to `scaledin[*]`. Both update on the same enable every 31 system clocks. |
 
-IcePi Zero, IcePi Zero XL and Flea E5 use Diamond placement cost 3 (`-t 3`).
-FleaOhm uses cost 5 (`-t 5`). All four share the TG68K and RTG timing
+IcePi Zero uses Diamond placement cost 1 (`-t 1`). IcePi Zero XL and Flea E5
+use cost 3 (`-t 3`). FleaOhm uses cost 5 (`-t 5`). All four share the TG68K and RTG timing
 preferences. The **1X CPU decoder change** restored boot on IcePi Zero.
 The later **2X RTG changes** apply to framebuffer address updates.
 
@@ -101,7 +101,8 @@ request. The working build retains that check.
 Use Diamond 3.14.0.75.2, patch 132427, for the LFE5U-25F speed grade 6.
 Run `./fpga/icepi-zero/build.sh --version=0.0.21` at each revision and
 save the routed `.ncd`, `.prf`, `.par`, `.twr` and `.bit` before rebuilding.
-Check for `-t 3` in the `.p2t` and zero unrouted connections in the `.par`.
+For this historical comparison, check for `-t 3` in the `.p2t` and zero
+unrouted connections in the `.par`.
 Confirm all three 1X preferences score paths in the TWR. With the new PRF
 and both routed NCDs copied into a scratch directory, run the following
 in a Diamond shell.

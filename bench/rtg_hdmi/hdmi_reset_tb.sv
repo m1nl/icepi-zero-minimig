@@ -12,6 +12,7 @@ module hdmi_reset_tb;
     localparam NEXT_SW = MODE_720P ? 1024 : 1280;
     localparam NEXT_SH = MODE_720P ? 768 : 720;
     reg clk = 0, reset = 1, rtg = 0;
+    reg native_hs = 1, native_vs = 1;
     reg mode_request = MODE_720P;
     reg pal = 1, long_frame = 1, interlace = 0;
     reg [1:0] screen = 0;
@@ -25,7 +26,7 @@ module hdmi_reset_tb;
         .clk_pixel(clk), .clk_pixel_x5(clk), .reset(reset), .rtg_en(rtg), .rtg_mode(mode_request),
         .pal_mode(pal), .long_frame(long_frame), .interlace(interlace),
         .screen_mode(screen), .offset_x(8'd0), .offset_y(7'd0),
-        .hsync_in(1'b1), .vsync_in(1'b1), .rgb(24'd0),
+        .hsync_in(native_hs), .vsync_in(native_vs), .rgb(24'd0),
         .audio_sample_word_0(16'd0), .audio_sample_word_1(16'd0),
         .audio_sample_en(), .tmds(), .tmds_clock(),
         .frame_start_toggle(frame_toggle), .vblank_start_toggle(blank_toggle),
@@ -51,6 +52,11 @@ module hdmi_reset_tb;
         blanks = 0;
         for (cycles = 1; cycles <= FW*FH; cycles = cycles + 1) begin
             @(negedge clk);
+            // Native sync is unrelated to the selected RTG pixel clock.
+            if (dut.hsync_in_d !== 1'b1 || dut.vsync_in_d !== 1'b1)
+                $fatal(1, "Native sync history active in RTG mode");
+            native_hs = cycles[0];
+            native_vs = cycles[1];
             expected_x = cycles % FW;
             expected_y = (cycles / FW) % FH;
             if (x !== expected_x || y !== expected_y)
@@ -93,6 +99,7 @@ module hdmi_reset_tb;
         repeat (NEXT_FW) @(negedge clk);
         if (x !== 0 || y !== 1)
             $fatal(1, "New raster horizontal total incorrect");
+        native_hs = 1; native_vs = 1;
         reset = 1; rtg = 0; pal = 1; long_frame = 1; interlace = 0; screen = 0;
         repeat (3) @(negedge clk);
         if (x !== 0 || y !== 0 || dut.screen_width !== 720 || dut.screen_height !== 576 ||
@@ -102,6 +109,18 @@ module hdmi_reset_tb;
         repeat (5) @(negedge clk);
         if (dut.screen_width !== 720 || dut.screen_height !== 576)
             $fatal(1, "Native timing lost after reset release");
+        // Reacquire both edges after switching back. VS is sampled on HS fall.
+        native_vs = 0;
+        @(negedge clk);
+        if (dut.vsync_in_d !== 1'b1 || dut.sync_done !== 1'b1)
+            $fatal(1, "Native VS sampled before HS fell");
+        native_hs = 0;
+        @(negedge clk);
+        if (dut.hsync_in_d !== 1'b0 || dut.vsync_in_d !== 1'b0 || dut.sync_done !== 1'b0)
+            $fatal(1, "Native falling sync edge missed after RTG");
+        @(negedge clk);
+        if (dut.sync_done !== 1'b1 || x !== 0 || y !== 0)
+            $fatal(1, "Native sync did not restart the frame");
         $display("PASS: synchronous reset, complete %0dx%0d RTG frame, live raster change and native fallback", SW, SH);
         $finish;
     end

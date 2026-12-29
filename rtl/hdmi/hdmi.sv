@@ -312,11 +312,16 @@ always_ff @(posedge clk_pixel) begin
 end
 
 always_ff @(posedge clk_pixel) begin
-    hsync_in_d <= hsync_in;
-
-    if (!hsync_in && hsync_in_d)
-    begin
-        vsync_in_d <= vsync_in;
+    // Native sync is active low and asynchronous to the RTG pixel clock.
+    // The clock controller switches rtg_en under reset. Keep sampling in
+    // native reset so release in an active pulse cannot invent a new edge.
+    if (rtg_en) begin
+        hsync_in_d <= 1'b1;
+        vsync_in_d <= 1'b1;
+    end else begin
+        hsync_in_d <= hsync_in;
+        if (!hsync_in && hsync_in_d)
+            vsync_in_d <= vsync_in;
     end
 end
 
